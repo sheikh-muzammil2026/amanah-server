@@ -1,4 +1,5 @@
 const { ObjectId } = require("mongodb");
+const { normalizeRole } = require("../utils/authHelpers");
 
 const getIdFilter = (id) => {
   const strId = String(id);
@@ -129,7 +130,7 @@ function administrationRoutes(app, db) {
         return res.status(400).json({ success: false, message: "Valid role is required" });
       }
 
-      const cleanRole = role.trim().toLowerCase();
+      const cleanRole = normalizeRole(role);
       const { col, user, filter } = await resolveUserAndCol(db, id);
 
       if (!user) {

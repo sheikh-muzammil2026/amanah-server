@@ -1,3 +1,4 @@
+const { normalizeRole } = require("../utils/authHelpers");
 const {
   sanitizeValue,
   computeFieldDiff,
@@ -87,7 +88,7 @@ function createAuditMiddleware(database, collections, authHelpers) {
             "",
           role:
             resolvedActor?.role ||
-            String(req.headers["x-user-role"] || "guest").toLowerCase(),
+            normalizeRole(req.headers["x-user-role"] || "guest"),
         };
 
         // Determine final targetId from response, route meta, or beforeDoc

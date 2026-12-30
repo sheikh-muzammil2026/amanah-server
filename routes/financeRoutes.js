@@ -3874,7 +3874,8 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
             lower === "teacher" ||
             lower === "admin" ||
             lower === "superadmin" ||
-            lower === "super_admin"
+            lower === "super_admin" ||
+            lower === "super-admin"
           ) {
             return "অনাবাসিক শিক্ষক";
           }

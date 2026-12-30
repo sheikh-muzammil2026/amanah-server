@@ -2,6 +2,7 @@ const {
   isAdminUser,
   isSuperAdminUser,
   isStudentOrParentUser,
+  normalizeRole,
 } = require("../utils/authHelpers");
 
 /**
@@ -131,7 +132,7 @@ const requireRolesOrPermissions = (
   getAuthUser,
   { roles = [], permissions = [] } = {},
 ) => {
-  const normalizedRoles = roles.map((r) => String(r).toLowerCase());
+  const normalizedRoles = roles.map((r) => normalizeRole(r));
   const normalizedPerms = permissions.map((p) => String(p).toLowerCase());
 
   return async (req, res, next) => {
@@ -147,7 +148,7 @@ const requireRolesOrPermissions = (
         req.authUser = user;
         return next();
       }
-      const userRole = String(user.role || "").toLowerCase();
+      const userRole = normalizeRole(user.role || "");
       const userPerms = Array.isArray(user.permissions)
         ? user.permissions.map((p) => String(p).toLowerCase())
         : [];

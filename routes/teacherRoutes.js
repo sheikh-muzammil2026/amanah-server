@@ -64,7 +64,8 @@ function teacherRoutes(collections, authHelpers = {}) {
       lower === "teacher" ||
       lower === "admin" ||
       lower === "superadmin" ||
-      lower === "super_admin"
+      lower === "super_admin" ||
+      lower === "super-admin"
     ) {
       return "অনাবাসিক শিক্ষক";
     }
@@ -347,7 +348,7 @@ function teacherRoutes(collections, authHelpers = {}) {
         teacherUsers = await usersCollection
           .find({
             $or: [
-              { role: { $regex: /^(teacher|residential_teacher|hifz_teacher|admin|superadmin|super_admin)$/i } },
+              { role: { $regex: /^(teacher|residential_teacher|hifz_teacher|admin|superadmin|super_admin|super-admin)$/i } },
               { permissions: "teacher" },
             ],
           })

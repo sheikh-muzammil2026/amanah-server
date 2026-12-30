@@ -17,8 +17,9 @@ const normalizeRole = (role = "") => {
   const cleaned = String(role || "")
     .trim()
     .toLowerCase()
-    .replace(/\s+/g, "_");
-  if (cleaned === "super-admin") return "super_admin";
+    .replace(/[\s-]+/g, "_")
+    .replace(/_+/g, "_");
+  if (cleaned === "superadmin") return "super_admin";
   return cleaned;
 };
 
