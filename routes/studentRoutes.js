@@ -30,6 +30,13 @@ function studentRoutes(collections, helpers) {
     try {
       const {
         class: className,
+        department,
+        course,
+        batch,
+        shift,
+        studentStatus,
+        admissionType,
+        gender,
         status,
         search,
         sessionYear,
@@ -70,10 +77,76 @@ function studentRoutes(collections, helpers) {
       if (sessionYear && sessionYear !== "all") {
         const cleanSessionYear = sanitizeYear(sessionYear);
         andClauses.push({
-          sessionYear: { $regex: new RegExp(`^${cleanSessionYear}`) },
+          $or: [
+            { sessionYear: { $regex: new RegExp(`^${cleanSessionYear}`) } },
+            { academicYear: { $regex: new RegExp(`^${cleanSessionYear}`) } },
+          ],
         });
       }
 
+      // After School Maktab Department / Course filter (with legacy fallbacks)
+      const deptVal = String(department || course || "").trim();
+      if (deptVal && deptVal !== "all") {
+        const deptEsc = escapeRegex ? escapeRegex(deptVal) : deptVal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const deptRegex = new RegExp(deptEsc, "i");
+        const deptOr = [
+          { interestedDepartments: deptVal },
+          { interestedDepartments: deptRegex },
+          { department: deptRegex },
+        ];
+        if (deptVal.includes("হিফজ")) {
+          deptOr.push({ "divisionHifz.active": true });
+        } else if (deptVal.includes("মাকতাব")) {
+          deptOr.push({ "divisionPreHifz.active": true }, { "divisionAcademy.active": true });
+        }
+        andClauses.push({ $or: deptOr });
+      }
+
+      // After School Maktab Batch / Shift filter
+      const batchVal = String(batch || shift || "").trim();
+      if (batchVal && batchVal !== "all") {
+        const batchEsc = escapeRegex ? escapeRegex(batchVal) : batchVal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const batchRegex = new RegExp(batchEsc, "i");
+        andClauses.push({
+          $or: [
+            { "selectedBatches.afterSchoolMaktab": batchVal },
+            { "selectedBatches.afterSchoolHifz": batchVal },
+            { "selectedBatches.farzeAin": batchVal },
+            { "selectedBatches.masturat": batchVal },
+            { "selectedBatches.afterSchoolMaktab": batchRegex },
+            { "selectedBatches.afterSchoolHifz": batchRegex },
+            { "selectedBatches.farzeAin": batchRegex },
+            { "selectedBatches.masturat": batchRegex },
+            { batch: batchRegex },
+            { shift: batchRegex },
+          ],
+        });
+      }
+
+      // Student Status (নতুন / পুরাতন) filter
+      const statusVal = String(studentStatus || admissionType || "").trim();
+      if (statusVal && statusVal !== "all") {
+        andClauses.push({
+          $or: [
+            { studentStatus: statusVal },
+            { admissionType: statusVal },
+          ],
+        });
+      }
+
+      // Gender (ছেলে / মেয়ে) filter
+      if (gender && gender !== "all") {
+        const cleanGender = String(gender).trim();
+        const genderRegex =
+          cleanGender === "মেয়ে" || cleanGender === "মেয়ে"
+            ? /^(মেয়ে|মেয়ে|female|girl)$/i
+            : cleanGender === "ছেলে"
+              ? /^(ছেলে|male|boy)$/i
+              : new RegExp(`^${cleanGender}$`, "i");
+        andClauses.push({ gender: genderRegex });
+      }
+
+      // Legacy division / class / residential filters preserved for backward compatibility
       if (division && division !== "all") {
         if (division === "preHifz") {
           andClauses.push({ "divisionPreHifz.active": true });
@@ -81,6 +154,13 @@ function studentRoutes(collections, helpers) {
           andClauses.push({ "divisionHifz.active": true });
         } else if (division === "academy") {
           andClauses.push({ "divisionAcademy.active": true });
+        } else {
+          andClauses.push({
+            $or: [
+              { interestedDepartments: division },
+              { department: division },
+            ],
+          });
         }
       }
 
@@ -91,12 +171,14 @@ function studentRoutes(collections, helpers) {
         });
       }
 
-      if (className && className !== "all" && className) {
+      if (className && className !== "all") {
         andClauses.push({
           $or: [
             { "divisionAcademy.class": className },
             { "divisionHifz.class": className },
             { "divisionPreHifz.class": className },
+            { currentClass: className },
+            { interestedDepartments: className },
           ],
         });
       }
@@ -107,6 +189,8 @@ function studentRoutes(collections, helpers) {
             { "divisionPreHifz.active": true, "divisionPreHifz.type": type },
             { "divisionHifz.active": true, "divisionHifz.type": type },
             { "divisionAcademy.active": true, "divisionAcademy.type": type },
+            { studentStatus: type },
+            { admissionType: type },
           ],
         });
       }
@@ -115,20 +199,26 @@ function studentRoutes(collections, helpers) {
         andClauses.push({ "officeUse.feeCategory": feeCategory });
       }
 
-      if (search) {
-        const searchRegex = { $regex: search, $options: "i" };
+      if (search && String(search).trim()) {
+        const searchRegex = { $regex: String(search).trim(), $options: "i" };
         andClauses.push({
           $or: [
             { studentNameBangla: searchRegex },
+            { fullName: searchRegex },
             { studentNameEnglish: searchRegex },
             { studentId: searchRegex },
+            { admissionNo: searchRegex },
+            { formNo: searchRegex },
+            { fatherNameBangla: searchRegex },
+            { fatherMobile: searchRegex },
+            { guardianMobile: searchRegex },
           ],
         });
       }
 
       const filter = andClauses.length > 0 ? { $and: andClauses } : {};
 
-      // ২. ডাটাবেজ থেকে ডাটা খোঁজা এবং রোল নম্বর অনুযায়ী গাণিতিক সর্টিং (numeric ordering)
+      // ২. ডাটাবেজ থেকে ডাটা খোঁজা এবং সর্টিং
       const pageNum = Math.max(1, parseInt(page, 10) || 1);
       const limitNum = Math.max(1, parseInt(limit, 10) || 20);
       const skip = (pageNum - 1) * limitNum;
@@ -136,19 +226,62 @@ function studentRoutes(collections, helpers) {
       const total = await studentsCollection.countDocuments(filter);
       const totalPages = Math.ceil(total / limitNum) || 1;
 
-      // Compute division breakdown counts matching the active filters
-      const preHifzHifzFilter = {
-        ...filter,
-        $or: [{ "divisionPreHifz.active": true }, { "divisionHifz.active": true }],
-      };
-      const academyFilter = {
-        ...filter,
-        "divisionAcademy.active": true,
-      };
+      const combineWithFilter = (extra) =>
+        Object.keys(filter).length > 0 ? { $and: [filter, extra] } : extra;
 
-      const [preHifzHifzTotal, academyTotal] = await Promise.all([
-        studentsCollection.countDocuments(preHifzHifzFilter),
-        studentsCollection.countDocuments(academyFilter),
+      // Compute both Maktab department counts & legacy division breakdown counts
+      const [
+        maktabTotal,
+        hifzTotal,
+        farzeAinMasturatTotal,
+        preHifzHifzTotal,
+        academyTotal,
+      ] = await Promise.all([
+        studentsCollection.countDocuments(
+          combineWithFilter({
+            $or: [
+              { interestedDepartments: "আফটার স্কুল মাকতাব" },
+              { department: /আফটার স্কুল মাকতাব/i },
+              { "divisionPreHifz.active": true },
+            ],
+          }),
+        ),
+        studentsCollection.countDocuments(
+          combineWithFilter({
+            $or: [
+              { interestedDepartments: "আফটার স্কুল হিফজ" },
+              { department: /হিফজ/i },
+              { "divisionHifz.active": true },
+            ],
+          }),
+        ),
+        studentsCollection.countDocuments(
+          combineWithFilter({
+            $or: [
+              {
+                interestedDepartments: {
+                  $in: [
+                    "ফরজে আইন বিভাগ",
+                    "মাস্তুরাত বিভাগ",
+                    "এস.এস.সি পরীক্ষা পরবর্তী কোর্স",
+                    "এইচ.এস.সি পরীক্ষা পরবর্তী কোর্স",
+                    "রমযান মাসের বিশেষ কোর্স",
+                    "ভ্যাকেশন কোর্স",
+                  ],
+                },
+              },
+              { department: /ফরজে আইন|মাস্তুরাত|কোর্স/i },
+            ],
+          }),
+        ),
+        studentsCollection.countDocuments(
+          combineWithFilter({
+            $or: [{ "divisionPreHifz.active": true }, { "divisionHifz.active": true }],
+          }),
+        ),
+        studentsCollection.countDocuments(
+          combineWithFilter({ "divisionAcademy.active": true }),
+        ),
       ]);
 
       // Enforce canonical class-wise ordering: Play -> Nursery -> ... -> Class 10 -> Pre-Hifz -> Hifz
@@ -231,6 +364,9 @@ function studentRoutes(collections, helpers) {
         currentPage: pageNum,
         stats: {
           total: total,
+          maktab: maktabTotal,
+          hifz: hifzTotal,
+          farzeAinMasturat: farzeAinMasturatTotal,
           preHifzHifz: preHifzHifzTotal,
           academy: academyTotal,
         },

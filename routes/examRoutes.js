@@ -128,7 +128,14 @@ function examRoutes(collections, helpers, database) {
         seenMongoIds.add(sMongoId);
 
         let rawClass = "N/A";
-        if (student.divisionPreHifz?.active) {
+        if (
+          Array.isArray(student.interestedDepartments) &&
+          student.interestedDepartments.length > 0
+        ) {
+          rawClass = student.interestedDepartments[0] || "আফটার স্কুল মাকতাব";
+        } else if (student.department) {
+          rawClass = student.department;
+        } else if (student.divisionPreHifz?.active) {
           rawClass = student.divisionPreHifz.class || "N/A";
         } else if (student.divisionHifz?.active) {
           rawClass = student.divisionHifz.class || "N/A";
@@ -766,11 +773,13 @@ function examRoutes(collections, helpers, database) {
         });
       }
 
-      // ১. স্টুডেন্টদের তালিকা খোঁজা (নির্দিষ্ট ক্লাস, Approved এবং Active স্ট্যাটাস)
+      // ১. স্টুডেন্টদের তালিকা খোঁজা (নির্দিষ্ট বিভাগ/কোর্স বা শ্রেণি, Approved এবং Active স্ট্যাটাস)
       const query = {
         status: "Approved",
         activity: "active",
         $or: [
+          { interestedDepartments: className },
+          { department: className },
           {
             "divisionPreHifz.active": true,
             "divisionPreHifz.class": className,
@@ -851,7 +860,8 @@ function examRoutes(collections, helpers, database) {
       // ৩. স্টুডেন্টদের ডাটা ফরম্যাট করা
       const formattedStudents = students.map((student) => {
         return {
-          roll: student.officeUse?.rollNumber || student.roll || "N/A",
+          roll: student.officeUse?.rollNumber || student.roll || student.admissionNo || student.studentId || "N/A",
+          admissionNo: student.admissionNo || student.studentId || "N/A",
           studentId: student.studentId || "N/A",
           studentName:
             student.studentNameBangla ||

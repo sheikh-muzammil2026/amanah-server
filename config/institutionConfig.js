@@ -31,14 +31,14 @@ const institutionConfig = {
   },
 
   address: {
-    bn: "দক্ষিণ শ্যামলী, হবিগঞ্জ সদর, হবিগঞ্জ, সিলেট, বাংলাদেশ।",
-    en: "Dakshin Shyamoli, Habiganj Sadar, Habiganj, Sylhet, Bangladesh.",
-    shortBn: "হবিগঞ্জ, বাংলাদেশ",
-    campusAddressBn: "হবিগঞ্জ সদর, হবিগঞ্জ, বাংলাদেশ",
+    bn: "কালীবাড়ি রোড [মন্দির সংলগ্ন], ঈশ্বরগঞ্জ, ময়মনসিংহ",
+    en: "Kalibari Road [Adjacent to Mandir], Ishwarganj, Mymensingh, Bangladesh.",
+    shortBn: "ঈশ্বরগঞ্জ, ময়মনসিংহ",
+    campusAddressBn: "কালীবাড়ি রোড [মন্দির সংলগ্ন], ঈশ্বরগঞ্জ, ময়মনসিংহ",
   },
 
   contacts: {
-    phone: "01748-868161",
+    phone: "01602-121642, 01744-652513",
     email: "aimhabiganj@gmail.com",
     noReplyEmail: "no-reply@aimhabiganj.edu.bd",
     website: "https://aimhabiganj.com",

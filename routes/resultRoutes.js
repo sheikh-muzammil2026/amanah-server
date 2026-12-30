@@ -126,6 +126,12 @@ function resultRoutes(collectionsOrApp, helpers, database) {
 
   const getStudentClass = (s) => {
     if (!s) return "N/A";
+    if (Array.isArray(s.interestedDepartments) && s.interestedDepartments.length > 0) {
+      return String(s.interestedDepartments[0] || "").trim() || "আফটার স্কুল মাকতাব";
+    }
+    if (s.department && String(s.department).trim()) {
+      return String(s.department).trim();
+    }
     if (s.divisionAcademy?.active && s.divisionAcademy?.class)
       return s.divisionAcademy.class;
     if (s.divisionHifz?.active && s.divisionHifz?.class)
@@ -657,9 +663,11 @@ function resultRoutes(collectionsOrApp, helpers, database) {
 
       const targetYear = sanitizeYear(year, institutionConfig.academics.currentSessionBn);
 
-      // ১. ডায়নামিক ফিল্টার অবজেক্ট দিয়ে ওই ক্লাসের Approved এবং Active শিক্ষার্থীদের খুঁজে বের করা
+      // ১. ডায়নামিক ফিল্টার অবজেক্ট দিয়ে ওই বিভাগ/কোর্স বা শ্রেণির Approved এবং Active শিক্ষার্থীদের খুঁজে বের করা
       const studentQuery = {
         $or: [
+          { interestedDepartments: className },
+          { department: className },
           { "divisionAcademy.class": className },
           { "divisionHifz.class": className },
           { "divisionPreHifz.class": className },

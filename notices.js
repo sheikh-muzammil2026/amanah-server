@@ -15,6 +15,7 @@ const VALID_AUDIENCES = new Set([
   "public",
   "all_students",
   "class_students",
+  "department_batch",
   "specific_student",
 ]);
 
@@ -80,6 +81,8 @@ function noticesRoutes(app, db, authHelpers = {}) {
             { title: regex },
             { description: regex },
             { targetClass: regex },
+            { targetDepartment: regex },
+            { targetBatch: regex },
             { targetStudentId: regex },
             { targetStudentName: regex },
           ],
@@ -213,6 +216,8 @@ function noticesRoutes(app, db, authHelpers = {}) {
         audienceType = "public",
         targetClass = "",
         targetDivision = "",
+        targetDepartment = "",
+        targetBatch = "",
         targetStudentId = "",
         targetStudentName = "",
       } = req.body || {};
@@ -227,10 +232,21 @@ function noticesRoutes(app, db, authHelpers = {}) {
         ? audienceType
         : "public";
 
-      if (normalizedAudience === "class_students" && !String(targetClass).trim()) {
+      const isGroupAudience =
+        normalizedAudience === "class_students" ||
+        normalizedAudience === "department_batch";
+      const cleanTargetDept = String(targetDepartment || targetDivision || "").trim();
+      const cleanTargetBatch = String(targetBatch || "").trim();
+      const cleanTargetClass =
+        String(targetClass || "").trim() ||
+        (cleanTargetDept && cleanTargetBatch
+          ? `${cleanTargetDept} — ${cleanTargetBatch}`
+          : cleanTargetDept);
+
+      if (isGroupAudience && !cleanTargetDept && !cleanTargetClass) {
         return res.status(400).json({
           success: false,
-          message: "শ্রেণিভিত্তিক নোটিশের জন্য শ্রেণি নির্বাচন করুন।",
+          message: "বিভাগ/ব্যাচভিত্তিক নোটিশের জন্য বিভাগ নির্বাচন করুন।",
         });
       }
 
@@ -250,14 +266,10 @@ function noticesRoutes(app, db, authHelpers = {}) {
         category: String(category || "general").trim().toLowerCase(),
         priority: String(priority || "normal").trim().toLowerCase(),
         audienceType: normalizedAudience,
-        targetClass:
-          normalizedAudience === "class_students"
-            ? String(targetClass).trim()
-            : null,
-        targetDivision:
-          normalizedAudience === "class_students" && targetDivision
-            ? String(targetDivision).trim()
-            : null,
+        targetClass: isGroupAudience ? cleanTargetClass || null : null,
+        targetDivision: isGroupAudience && cleanTargetDept ? cleanTargetDept : null,
+        targetDepartment: isGroupAudience && cleanTargetDept ? cleanTargetDept : null,
+        targetBatch: isGroupAudience && cleanTargetBatch ? cleanTargetBatch : null,
         targetStudentId:
           normalizedAudience === "specific_student"
             ? String(targetStudentId).trim()
@@ -322,6 +334,8 @@ function noticesRoutes(app, db, authHelpers = {}) {
         audienceType,
         targetClass,
         targetDivision,
+        targetDepartment,
+        targetBatch,
         targetStudentId,
         targetStudentName,
       } = req.body || {};
@@ -342,15 +356,20 @@ function noticesRoutes(app, db, authHelpers = {}) {
         const normalizedAudience = VALID_AUDIENCES.has(audienceType)
           ? audienceType
           : "public";
+        const isGroupAudience =
+          normalizedAudience === "class_students" ||
+          normalizedAudience === "department_batch";
+        const cleanDept = String(targetDepartment || targetDivision || "").trim();
+        const cleanBatch = String(targetBatch || "").trim();
+        const cleanClass =
+          String(targetClass || "").trim() ||
+          (cleanDept && cleanBatch ? `${cleanDept} — ${cleanBatch}` : cleanDept);
+
         updateFields.audienceType = normalizedAudience;
-        updateFields.targetClass =
-          normalizedAudience === "class_students"
-            ? String(targetClass || "").trim()
-            : null;
-        updateFields.targetDivision =
-          normalizedAudience === "class_students" && targetDivision
-            ? String(targetDivision).trim()
-            : null;
+        updateFields.targetClass = isGroupAudience ? cleanClass || null : null;
+        updateFields.targetDivision = isGroupAudience && cleanDept ? cleanDept : null;
+        updateFields.targetDepartment = isGroupAudience && cleanDept ? cleanDept : null;
+        updateFields.targetBatch = isGroupAudience && cleanBatch ? cleanBatch : null;
         updateFields.targetStudentId =
           normalizedAudience === "specific_student"
             ? String(targetStudentId || "").trim()

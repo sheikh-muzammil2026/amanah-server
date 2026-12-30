@@ -26,6 +26,10 @@ const {
   computeAttendanceSalaryBreakdown,
   evaluateStaffMonthAttendance,
 } = require("../utils/salaryDeductionHelper");
+const {
+  extractStudentProfile: sharedExtractStudentProfile,
+  resolveFeeRatesForStudent: sharedResolveFeeRatesForStudent,
+} = require("../utils/studentFinanceLedger");
 
 function financeRoutes(collections, authHelpers = {}, database = null) {
   const router = express.Router();
@@ -188,129 +192,18 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
     return 1200;
   };
 
-  const extractStudentProfile = (student) => {
-    let className = "N/A";
-    let division = "";
-    let residentialType = "অনাবাসিক";
+  const extractStudentProfile = (student) => sharedExtractStudentProfile(student);
 
-    if (student.divisionAcademy?.active) {
-      className = student.divisionAcademy.class || "N/A";
-      division = student.divisionAcademy.academyType
-        ? `একাডেমিক (${student.divisionAcademy.academyType})`
-        : "একাডেমিক";
-      residentialType = student.divisionAcademy.type || "অনাবাসিক";
-    } else if (student.divisionPreHifz?.active) {
-      className = student.divisionPreHifz.class || "প্রি-হিফজ";
-      division = "প্রি-হিফজ";
-      residentialType = student.divisionPreHifz.type || "অনাবাসিক";
-    } else if (student.divisionHifz?.active) {
-      className = student.divisionHifz.class || "হিফজ";
-      division = "হিফজ";
-      residentialType = student.divisionHifz.type || "আবাসিক";
-    } else {
-      className = student.officeUse?.recommendedClass || student.previousClass || "N/A";
-      division = "সাধারণ";
-    }
-
-    const resTypeLower = String(residentialType || "").toLowerCase();
-    const isResidential =
-      (resTypeLower.includes("আবাসিক") || resTypeLower.includes("residential")) &&
-      !resTypeLower.includes("অনাবাসিক") &&
-      !resTypeLower.includes("non-residential") &&
-      !resTypeLower.includes("ডে-কেয়ার") &&
-      !resTypeLower.includes("ডে-কেয়ার");
-
-    return {
-      _id: student._id,
-      studentId: String(student.studentId || ""),
-      name: student.studentNameBangla || student.studentNameEnglish || "N/A",
-      nameEn: student.studentNameEnglish || "",
-      className,
-      roll: student.roll || "",
-      division,
-      residentialType: isResidential ? "আবাসিক" : residentialType || "অনাবাসিক",
-      isResidential,
-      sessionYear: student.sessionYear || "",
-      fatherName: student.fatherNameBangla || student.fatherNameEnglish || "",
-      fatherMobile: student.fatherMobile || student.guardianMobile || "",
-      createdAt: student.createdAt || null,
-    };
-  };
-
-  /**
-   * Strict Two-Source Fee Resolution (NEVER reads student.officeUse.monthlyFee / feeCategory):
-   * 1. Primary: `finance_categories` overrides (Category Management)
-   * 2. Fallback: Class-wise & Residential chart matching `siteConfig.js`
-   */
   const resolveFeeRatesForStudent = (profile, dbCategories = []) => {
-    const categories = Array.isArray(dbCategories) ? dbCategories : [];
-    const normalizedClass = String(profile.className || "").trim().toLowerCase();
-
-    const findCategoryFee = (matchFn) => {
-      const found = categories.find(
-        (c) => c && Number(c.presetFee) > 0 && matchFn(String(c.name || "").toLowerCase()),
-      );
-      return found ? round2(found.presetFee) : null;
-    };
-
-    // 1. Monthly Tuition: Class-specific category -> Generic category -> siteConfig class chart
-    const classSpecificTuition = normalizedClass
-      ? findCategoryFee(
-          (n) =>
-            (n.includes("টিউশন") || n.includes("বেতন")) &&
-            n.includes(normalizedClass),
-        )
-      : null;
-    const genericTuition = findCategoryFee(
-      (n) =>
-        (n === "মাসিক টিউশন" || n === "মাসিক বেতন" || n.includes("মাসিক টিউশন")) &&
-        !n.includes("("),
-    );
-    const monthlyTuition =
-      classSpecificTuition ??
-      genericTuition ??
-      getDefaultMonthlyTuitionByClass(profile.className);
-
-    // 2. Residential / Boarding Fee: only if student is আবাসিক
-    const boardingOverride = findCategoryFee(
-      (n) => n.includes("বোর্ডিং") || n.includes("আবাসিক"),
-    );
-    const monthlyBoarding = profile.isResidential
-      ? (boardingOverride ?? DEFAULT_FEE_CHART.boardingMonthly)
-      : 0;
-
-    // 3. Session Fee (once per active session year)
-    const sessionOverride = findCategoryFee(
-      (n) => n.includes("সেশন ভর্তি ফি") || n.includes("সেশন ফি") || n === "সেশন",
-    );
-    const sessionFee = sessionOverride ?? DEFAULT_FEE_CHART.sessionFee;
-
-    // 4. Selectable On-Demand Fees (Exam Fee & Software Fee)
-    const examFeeOverride = findCategoryFee(
-      (n) => n.includes("পরীক্ষা ফি") || n.includes("পরীক্ষার ফি"),
-    );
-    const softwareFeeOverride = findCategoryFee(
-      (n) => n.includes("সফটওয়্যার") || n.includes("সফটওয়্যার"),
-    );
-
+    const rates = sharedResolveFeeRatesForStudent(profile, dbCategories);
     return {
-      monthlyTuition: round2(monthlyTuition),
-      monthlyBoarding: round2(monthlyBoarding),
-      expectedMonthlyTotal: round2(monthlyTuition + monthlyBoarding),
-      sessionFee: round2(sessionFee),
-      examFee: round2(examFeeOverride ?? DEFAULT_FEE_CHART.examFee),
-      softwareFee: round2(softwareFeeOverride ?? DEFAULT_FEE_CHART.softwareFee),
+      ...rates,
       source: {
         tuition:
-          classSpecificTuition !== null || genericTuition !== null
-            ? "category-management"
-            : "siteConfig-default",
-        boarding:
-          profile.isResidential && boardingOverride !== null
-            ? "category-management"
-            : "siteConfig-default",
+          profile.officeMonthlyFee > 0 ? "student-office-use" : "category-or-default",
+        boarding: profile.isResidential ? "category-or-default" : "none",
         session:
-          sessionOverride !== null ? "category-management" : "siteConfig-default",
+          profile.officeAdmissionFee > 0 ? "student-office-use" : "category-or-default",
       },
     };
   };
@@ -1130,8 +1023,11 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
         payerType,
         donorName,
         studentId,
+        admissionNo,
         studentName,
         className,
+        department,
+        batch,
         discount,
         lateFee,
         paidMonths,
@@ -1182,8 +1078,11 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
         payerType: payerType || "donor",
         donorName: donorName || "",
         studentId: studentId || "",
+        admissionNo: admissionNo || studentId || "",
         studentName: studentName || "",
-        className: className || "",
+        className: className || department || "",
+        department: department || className || "",
+        batch: batch || "",
         discount: parsedDiscount,
         lateFee: parsedLateFee,
         ...(Array.isArray(paidMonths) && paidMonths.length > 0
@@ -2333,8 +2232,11 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
         payerType,
         donorName,
         studentId,
+        admissionNo,
         studentName,
         className,
+        department,
+        batch,
         discount,
         lateFee,
         paidMonths,
@@ -2376,8 +2278,11 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
           payerType,
           donorName,
           studentId,
+          admissionNo: admissionNo || studentId || "",
           studentName,
-          className,
+          className: className || department || "",
+          department: department || className || "",
+          batch: batch || "",
           discount: parsedDiscount,
           lateFee: parsedLateFee,
           ...(Array.isArray(paidMonths)

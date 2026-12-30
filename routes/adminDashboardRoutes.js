@@ -99,7 +99,7 @@ function adminDashboardRoutes(collections, authHelpers, database) {
         db
           .collection("admissions")
           .countDocuments({ status: { $regex: /pending/i } }),
-        // Native MongoDB aggregation for class distribution
+        // Native MongoDB aggregation for Maktab department / legacy class distribution
         db
           .collection("students")
           .aggregate([
@@ -110,20 +110,36 @@ function adminDashboardRoutes(collections, authHelpers, database) {
                   $trim: {
                     input: {
                       $cond: [
-                        { $eq: ["$divisionPreHifz.active", true] },
-                        { $ifNull: ["$divisionPreHifz.class", "কায়দা/আমপারা"] },
+                        {
+                          $gt: [
+                            { $size: { $ifNull: ["$interestedDepartments", []] } },
+                            0,
+                          ],
+                        },
+                        { $arrayElemAt: ["$interestedDepartments", 0] },
                         {
                           $cond: [
-                            { $eq: ["$divisionHifz.active", true] },
-                            { $ifNull: ["$divisionHifz.class", "হিফজ"] },
+                            { $eq: ["$divisionPreHifz.active", true] },
+                            { $ifNull: ["$divisionPreHifz.class", "কায়দা/আমপারা"] },
                             {
                               $cond: [
-                                { $eq: ["$divisionAcademy.active", true] },
-                                { $ifNull: ["$divisionAcademy.class", "একাডেমিক"] },
+                                { $eq: ["$divisionHifz.active", true] },
+                                { $ifNull: ["$divisionHifz.class", "হিফজ"] },
                                 {
-                                  $ifNull: [
-                                    "$officeUse.recommendedClass",
-                                    { $ifNull: ["$className", "অন্যান্য"] },
+                                  $cond: [
+                                    { $eq: ["$divisionAcademy.active", true] },
+                                    { $ifNull: ["$divisionAcademy.class", "একাডেমিক"] },
+                                    {
+                                      $ifNull: [
+                                        "$department",
+                                        {
+                                          $ifNull: [
+                                            "$officeUse.recommendedClass",
+                                            { $ifNull: ["$className", "অন্যান্য"] },
+                                          ],
+                                        },
+                                      ],
+                                    },
                                   ],
                                 },
                               ],

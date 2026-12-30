@@ -15,16 +15,26 @@ function attendanceRoutes(collections, helpers) {
       const {
         date,
         className,
+        department,
+        batch,
         sessionYear,
         division,
         records = [],
         recordedBy,
       } = req.body;
 
-      if (!date || !className) {
+      const cleanDepartment = String(department || "").trim();
+      const cleanBatch = String(batch || "").trim();
+      const resolvedClassName =
+        String(className || "").trim() ||
+        (cleanDepartment && cleanBatch
+          ? `${cleanDepartment} — ${cleanBatch}`
+          : cleanDepartment);
+
+      if (!date || !resolvedClassName) {
         return res.status(400).json({
           success: false,
-          message: "তারিখ এবং শ্রেণি নির্বাচন করা আবশ্যক।",
+          message: "তারিখ এবং বিভাগ/ব্যাচ নির্বাচন করা আবশ্যক।",
         });
       }
 
@@ -46,6 +56,7 @@ function attendanceRoutes(collections, helpers) {
 
         return {
           studentId: r.studentId || "",
+          admissionNo: r.admissionNo || r.studentId || "",
           studentName: r.studentName || "",
           roll: r.roll || "",
           status: status, // "present" | "absent" | "late"
@@ -54,18 +65,27 @@ function attendanceRoutes(collections, helpers) {
         };
       });
 
-      const filter = {
-        date,
-        className,
-        sessionYear: cleanSessionYear,
-      };
+      const filter = cleanDepartment
+        ? {
+            date,
+            department: cleanDepartment,
+            batch: cleanBatch,
+            sessionYear: cleanSessionYear,
+          }
+        : {
+            date,
+            className: resolvedClassName,
+            sessionYear: cleanSessionYear,
+          };
 
       const updateDoc = {
         $set: {
           date,
-          className,
+          className: resolvedClassName,
+          department: cleanDepartment || division || resolvedClassName,
+          batch: cleanBatch,
           sessionYear: cleanSessionYear,
-          division: division || "সাধারণ",
+          division: cleanDepartment || division || "আফটার স্কুল মাকতাব",
           records: sanitizedRecords,
           totalStudents: sanitizedRecords.length,
           presentCount,
@@ -86,7 +106,7 @@ function attendanceRoutes(collections, helpers) {
         },
       };
 
-      const result = await studentAttendanceCollection.updateOne(
+      await studentAttendanceCollection.updateOne(
         filter,
         updateDoc,
         { upsert: true },
@@ -97,7 +117,9 @@ function attendanceRoutes(collections, helpers) {
         message: "হাজিরা সফলভাবে সংরক্ষিত ও আপডেট হয়েছে!",
         data: {
           date,
-          className,
+          className: resolvedClassName,
+          department: cleanDepartment || resolvedClassName,
+          batch: cleanBatch,
           presentCount,
           absentCount,
           lateCount,
@@ -120,12 +142,18 @@ function attendanceRoutes(collections, helpers) {
    */
   router.get("/api/students-attendance", async (req, res) => {
     try {
-      const { date, class: className, sessionYear } = req.query;
+      const { date, class: className, department, batch, sessionYear } = req.query;
 
-      if (!date || !className) {
+      const cleanDept = String(department || "").trim();
+      const cleanBatch = String(batch || "").trim();
+      const resolvedClass =
+        String(className || "").trim() ||
+        (cleanDept && cleanBatch ? `${cleanDept} — ${cleanBatch}` : cleanDept);
+
+      if (!date || !resolvedClass) {
         return res.status(400).json({
           success: false,
-          message: "তারিখ ও শ্রেণি প্যারামিটার প্রয়োজন।",
+          message: "তারিখ এবং বিভাগ/ব্যাচ প্যারামিটার প্রয়োজন।",
         });
       }
 
@@ -134,11 +162,22 @@ function attendanceRoutes(collections, helpers) {
         institutionConfig.academics.currentSessionBn,
       );
 
-      const attendance = await studentAttendanceCollection.findOne({
-        date,
-        className,
-        sessionYear: { $regex: new RegExp(`^${cleanSessionYear}`) },
-      });
+      const query = cleanDept
+        ? {
+            date,
+            sessionYear: { $regex: new RegExp(`^${cleanSessionYear}`) },
+            $or: [
+              { department: cleanDept, batch: cleanBatch },
+              { className: resolvedClass },
+            ],
+          }
+        : {
+            date,
+            className: resolvedClass,
+            sessionYear: { $regex: new RegExp(`^${cleanSessionYear}`) },
+          };
+
+      const attendance = await studentAttendanceCollection.findOne(query);
 
       res.status(200).json({
         success: true,
@@ -155,15 +194,27 @@ function attendanceRoutes(collections, helpers) {
   });
 
   /**
-   * ৩. শ্রেণিভিত্তিক সামগ্রিক উপস্থিতি রিপোর্ট ও পরিসংখ্যান (GET Report)
+   * ৩. বিভাগ/ব্যাচভিত্তিক সামগ্রিক উপস্থিতি রিপোর্ট ও পরিসংখ্যান (GET Report)
    * Endpoint: GET /api/students-attendance/report
    */
   router.get("/api/students-attendance/report", async (req, res) => {
     try {
-      const { class: className, sessionYear, startDate, endDate } = req.query;
+      const {
+        class: className,
+        department,
+        batch,
+        sessionYear,
+        startDate,
+        endDate,
+      } = req.query;
 
       const filter = {};
-      if (className && className !== "all") {
+      if (department && department !== "all") {
+        filter.department = String(department).trim();
+        if (batch && batch !== "all") {
+          filter.batch = String(batch).trim();
+        }
+      } else if (className && className !== "all") {
         filter.className = className;
       }
 

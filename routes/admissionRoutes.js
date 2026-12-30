@@ -30,7 +30,7 @@ function admissionRoutes(collections, helpers) {
         "createdAt",
       ]);
 
-      const nameBn = cleanString(sanitized.studentNameBangla);
+      const nameBn = cleanString(sanitized.studentNameBangla || sanitized.fullName);
       const nameEn = cleanString(sanitized.studentNameEnglish);
       if (!nameBn && !nameEn) {
         return res.status(400).json({
@@ -40,11 +40,37 @@ function admissionRoutes(collections, helpers) {
       }
 
       sanitized.studentNameBangla = nameBn;
+      sanitized.fullName = nameBn || nameEn;
       sanitized.studentNameEnglish = nameEn;
-      sanitized.sessionYear = sanitizeYear(
-        sanitized.sessionYear,
+      const cleanSession = sanitizeYear(
+        sanitized.sessionYear || sanitized.academicYear,
         institutionConfig.academics.currentSessionBn
       );
+      sanitized.sessionYear = cleanSession;
+      sanitized.academicYear = cleanSession;
+      const resolvedStatus = cleanString(
+        sanitized.studentStatus || sanitized.admissionType || "নতুন"
+      );
+      sanitized.studentStatus = resolvedStatus;
+      sanitized.admissionType = resolvedStatus;
+
+      if (sanitized.permanentAddress && typeof sanitized.permanentAddress === "object") {
+        const upazila = cleanString(
+          sanitized.permanentAddress.upazila || sanitized.permanentAddress.thana
+        );
+        sanitized.permanentAddress.upazila = upazila;
+        sanitized.permanentAddress.thana = upazila;
+      }
+
+      if (sanitized.officeUse && typeof sanitized.officeUse === "object") {
+        const cond = cleanString(
+          sanitized.officeUse.academicCondition ||
+            sanitized.officeUse.initialArabicStatus
+        );
+        sanitized.officeUse.academicCondition = cond;
+        sanitized.officeUse.initialArabicStatus = cond;
+      }
+
       sanitized.studentId = "Pending";
       sanitized.status = "Pending";
       sanitized.createdAt = new Date();
@@ -117,7 +143,45 @@ function admissionRoutes(collections, helpers) {
           .json({ success: false, message: "আবেদনটি পাওয়া যায়নি।" });
       }
 
-      let updateDoc = { $set: { status: status } };
+      let updateDoc = { $set: { status: status, updatedAt: new Date() } };
+
+      // Allow admin to fill & persist Office Use + Meta fields during Approval
+      const bodyOfficeUse = req.body?.officeUse;
+      if (bodyOfficeUse && typeof bodyOfficeUse === "object") {
+        const existingOfficeUse = existingStudent.officeUse || {};
+        const mergedCondition = cleanString(
+          bodyOfficeUse.academicCondition ??
+            bodyOfficeUse.initialArabicStatus ??
+            existingOfficeUse.academicCondition ??
+            existingOfficeUse.initialArabicStatus ??
+            ""
+        );
+        updateDoc.$set.officeUse = {
+          ...existingOfficeUse,
+          ...(bodyOfficeUse.admissionFee !== undefined
+            ? { admissionFee: cleanString(bodyOfficeUse.admissionFee) }
+            : {}),
+          ...(bodyOfficeUse.monthlyFee !== undefined
+            ? { monthlyFee: cleanString(bodyOfficeUse.monthlyFee) }
+            : {}),
+          ...(bodyOfficeUse.branchInChargeDate !== undefined
+            ? { branchInChargeDate: cleanString(bodyOfficeUse.branchInChargeDate) }
+            : {}),
+          ...(bodyOfficeUse.directorDate !== undefined
+            ? { directorDate: cleanString(bodyOfficeUse.directorDate) }
+            : {}),
+          academicCondition: mergedCondition,
+          initialArabicStatus: mergedCondition,
+        };
+      }
+
+      if (req.body?.formNo !== undefined && cleanString(req.body.formNo)) {
+        updateDoc.$set.formNo = cleanString(req.body.formNo);
+      }
+      if (req.body?.admissionDate !== undefined && cleanString(req.body.admissionDate)) {
+        updateDoc.$set.admissionDate = cleanString(req.body.admissionDate);
+      }
+      const requestedAdmissionNo = cleanString(req.body?.admissionNo);
 
       if (
         status === "Approved" &&
@@ -146,6 +210,16 @@ function admissionRoutes(collections, helpers) {
         const generatedStudentId = `04${formattedSequence}`;
 
         updateDoc.$set.studentId = generatedStudentId;
+        updateDoc.$set.admissionNo =
+          requestedAdmissionNo || existingStudent.admissionNo || generatedStudentId;
+      } else if (requestedAdmissionNo) {
+        updateDoc.$set.admissionNo = requestedAdmissionNo;
+      } else if (
+        status === "Approved" &&
+        !existingStudent.admissionNo &&
+        existingStudent.studentId
+      ) {
+        updateDoc.$set.admissionNo = existingStudent.studentId;
       }
 
       const result = await admissionCollection.updateOne(filter, updateDoc);

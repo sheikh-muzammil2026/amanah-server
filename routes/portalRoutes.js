@@ -55,9 +55,26 @@ function portalRoutes(collections, authHelpers, database) {
     return {
       _id: String(student._id),
       studentId: profile.studentId,
+      admissionNo: profile.admissionNo || profile.studentId,
+      formNo: profile.formNo || "",
+      admissionDate: profile.admissionDate || "",
+      studentStatus: profile.studentStatus || "নতুন",
+      admissionType: profile.studentStatus || "নতুন",
+      gender: profile.gender || "",
       name: profile.name,
       studentNameBangla: student.studentNameBangla || "",
       studentNameEnglish: student.studentNameEnglish || "",
+      department: profile.department,
+      interestedDepartments: profile.interestedDepartments || [],
+      batch: profile.batch,
+      batches: profile.batches || [],
+      selectedBatches: profile.selectedBatches || {},
+      academicCondition: profile.academicCondition || "",
+      currentSchool: profile.currentSchool || "",
+      currentClass: profile.currentClass || "",
+      classPosition: profile.classPosition || "",
+      officeAdmissionFee: profile.officeAdmissionFee || 0,
+      officeMonthlyFee: profile.officeMonthlyFee || 0,
       className: profile.className,
       division: profile.division,
       divisionKey: profile.divisionKey,
@@ -68,10 +85,53 @@ function portalRoutes(collections, authHelpers, database) {
       photo: profile.photo || "",
       fatherName: profile.fatherName || "",
       motherName: student.motherNameBangla || student.motherNameEnglish || "",
-      guardianMobile: profile.fatherMobile || "",
+      guardianMobile: profile.guardianMobile || profile.fatherMobile || "",
       activity: student.activity || "active",
       status: student.status || "Approved",
     };
+  };
+
+  const doesNoticeMatchStudent = (notice, studentBrief) => {
+    if (!notice) return false;
+    const aud = notice.audienceType || "public";
+    if (aud === "class_students" || aud === "department_batch") {
+      const targetDept = String(
+        notice.targetDepartment || notice.targetDivision || "",
+      ).trim();
+      const targetBatch = String(notice.targetBatch || "").trim();
+      const targetClass = String(notice.targetClass || "").trim();
+
+      const stuDepts = Array.isArray(studentBrief.interestedDepartments)
+        ? studentBrief.interestedDepartments
+        : [];
+      const stuBatches = Array.isArray(studentBrief.batches)
+        ? studentBrief.batches
+        : [];
+
+      if (targetDept) {
+        const deptMatched =
+          stuDepts.includes(targetDept) ||
+          studentBrief.department === targetDept ||
+          normalizeClassStr(studentBrief.division) === normalizeClassStr(targetDept);
+        if (!deptMatched) return false;
+        if (targetBatch && targetBatch !== "all") {
+          return (
+            stuBatches.includes(targetBatch) ||
+            String(studentBrief.batch || "").includes(targetBatch)
+          );
+        }
+        return true;
+      }
+
+      if (targetClass) {
+        return (
+          normalizeClassStr(targetClass) === normalizeClassStr(studentBrief.className) ||
+          stuDepts.some((d) => normalizeClassStr(d) === normalizeClassStr(targetClass))
+        );
+      }
+      return false;
+    }
+    return true;
   };
 
   const resolvePublishFlags = (marksDocs = [], examTypeOrKey = "term1") => {
@@ -209,7 +269,7 @@ function portalRoutes(collections, authHelpers, database) {
         attendanceIdValues.push(strippedId);
       }
 
-      const [attendanceSessions, ledger, matchedNotices, allRoutines] =
+      const [attendanceSessions, ledger, rawNotices, allRoutines] =
         await Promise.all([
           studentAttendanceCollection
             .find({
@@ -227,10 +287,8 @@ function portalRoutes(collections, authHelpers, database) {
               isActive: { $ne: false },
               $or: [
                 { audienceType: "all_students" },
-                {
-                  audienceType: "class_students",
-                  targetClass: profile.className,
-                },
+                { audienceType: "class_students" },
+                { audienceType: "department_batch" },
                 {
                   audienceType: "specific_student",
                   targetStudentId: { $in: attendanceIdValues },
@@ -240,7 +298,7 @@ function portalRoutes(collections, authHelpers, database) {
               ],
             })
             .sort({ publishDate: -1, createdAt: -1 })
-            .limit(5)
+            .limit(30)
             .toArray()
             .catch(() => []),
           routinesCollection
@@ -249,6 +307,11 @@ function portalRoutes(collections, authHelpers, database) {
             .toArray()
             .catch(() => []),
         ]);
+
+      const activeBrief = formatStudentBrief(activeStudent);
+      const matchedNotices = rawNotices
+        .filter((n) => doesNoticeMatchStudent(n, activeBrief))
+        .slice(0, 5);
 
       let totalDays = 0;
       let presentDays = 0;
@@ -317,13 +380,16 @@ function portalRoutes(collections, authHelpers, database) {
         success: true,
         unlinked: false,
         children: students.map(formatStudentBrief),
-        student: formatStudentBrief(activeStudent),
+        student: activeBrief,
         attendance: {
           totalDays,
           presentDays,
           absentDays,
           lateDays,
           percentage: attendancePercentage,
+          requiredPercentage: 80,
+          meetsAttendanceRule:
+            attendancePercentage === null ? null : attendancePercentage >= 80,
           lastStatus,
           lastDate,
         },
@@ -479,6 +545,8 @@ function portalRoutes(collections, authHelpers, database) {
           absentCount,
           lateCount,
           rate,
+          requiredPercentage: 80,
+          meetsAttendanceRule: rate === null ? null : rate >= 80,
         },
         availableMonths,
         records: dailyRecords,
@@ -1304,10 +1372,24 @@ function portalRoutes(collections, authHelpers, database) {
         student: {
           _id: String(activeStudent._id),
           studentId: brief.studentId,
+          admissionNo: brief.admissionNo,
+          formNo: brief.formNo,
+          admissionDate: brief.admissionDate,
+          studentStatus: brief.studentStatus,
+          admissionType: brief.admissionType,
           roll: brief.roll || "",
           sessionYear: brief.sessionYear || "",
           status: merged.status || "",
           activity: merged.activity || "active",
+          department: brief.department,
+          interestedDepartments: brief.interestedDepartments,
+          batch: brief.batch,
+          batches: brief.batches,
+          selectedBatches: brief.selectedBatches,
+          currentSchool: brief.currentSchool,
+          currentClass: brief.currentClass,
+          classPosition: brief.classPosition,
+          academicCondition: brief.academicCondition,
           className: brief.className,
           division: brief.division,
           divisionKey: brief.divisionKey,
@@ -1422,6 +1504,16 @@ function portalRoutes(collections, authHelpers, database) {
           applicantSignatureDate: merged.applicantSignatureDate || "",
           attachments: merged.attachments || {},
           officeUse: {
+            admissionFee: merged.officeUse?.admissionFee || "",
+            monthlyFee: merged.officeUse?.monthlyFee || "",
+            academicCondition:
+              merged.officeUse?.academicCondition ||
+              merged.officeUse?.initialArabicStatus ||
+              "",
+            initialArabicStatus:
+              merged.officeUse?.initialArabicStatus ||
+              merged.officeUse?.academicCondition ||
+              "",
             recommendedClass: merged.officeUse?.recommendedClass || "",
             rollNumber: merged.officeUse?.rollNumber || "",
           },
@@ -1477,6 +1569,7 @@ function portalRoutes(collections, authHelpers, database) {
           $or: [
             { audienceType: "specific_student", targetStudentId: { $in: idValues } },
             { audienceType: "class_students" },
+            { audienceType: "department_batch" },
             { audienceType: "all_students" },
             { audienceType: "public" },
             { audienceType: { $exists: false } },
@@ -1488,16 +1581,9 @@ function portalRoutes(collections, authHelpers, database) {
         .limit(150)
         .toArray();
 
-      const studentClassNorm = normalizeClassStr(studentBrief.className);
-
-      // class_students নোটিশগুলো শুধুমাত্র এই শিক্ষার্থীর শ্রেণির সাথে ম্যাচ হলে রাখা
+      // department_batch / class_students নোটিশগুলো শুধুমাত্র এই শিক্ষার্থীর বিভাগ ও ব্যাচের সাথে ম্যাচ হলে রাখা
       const matchedNotices = rawNotices
-        .filter((n) => {
-          if (n.audienceType === "class_students") {
-            return normalizeClassStr(n.targetClass) === studentClassNorm;
-          }
-          return true;
-        })
+        .filter((n) => doesNoticeMatchStudent(n, studentBrief))
         .map((n) => {
           const aud = n.audienceType || "public";
           return {
@@ -1508,6 +1594,8 @@ function portalRoutes(collections, authHelpers, database) {
             priority: n.priority || "normal",
             audienceType: aud,
             targetClass: n.targetClass || null,
+            targetDepartment: n.targetDepartment || n.targetDivision || null,
+            targetBatch: n.targetBatch || null,
             targetStudentId: n.targetStudentId || null,
             senderRole: n.senderRole || "admin",
             senderName: n.senderName || n.createdBy || "প্রশাসন",
@@ -1520,14 +1608,23 @@ function portalRoutes(collections, authHelpers, database) {
       const counts = {
         all: matchedNotices.length,
         personal: matchedNotices.filter((n) => n.audienceType === "specific_student").length,
-        classNotices: matchedNotices.filter((n) => n.audienceType === "class_students").length,
+        classNotices: matchedNotices.filter(
+          (n) =>
+            n.audienceType === "class_students" ||
+            n.audienceType === "department_batch",
+        ).length,
         officialAll: matchedNotices.filter((n) => n.audienceType === "all_students").length,
         public: matchedNotices.filter((n) => n.audienceType === "public").length,
       };
 
       const filteredNotices =
         audience && audience !== "all"
-          ? matchedNotices.filter((n) => n.audienceType === audience)
+          ? matchedNotices.filter((n) =>
+              audience === "class_students" || audience === "department_batch"
+                ? n.audienceType === "class_students" ||
+                  n.audienceType === "department_batch"
+                : n.audienceType === audience,
+            )
           : matchedNotices;
 
       res.json({

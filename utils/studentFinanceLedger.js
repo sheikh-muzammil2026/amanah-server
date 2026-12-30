@@ -90,36 +90,87 @@ const getDefaultMonthlyTuitionByClass = (className = "") => {
   return 1200;
 };
 
+const parseNumericAmount = (val) => {
+  if (val === null || val === undefined || val === "") return 0;
+  const cleaned = bnToEnDigits(String(val)).replace(/[^0-9.]/g, "");
+  const num = parseFloat(cleaned);
+  return Number.isFinite(num) && num > 0 ? round2(num) : 0;
+};
+
+const extractMaktabBatches = (selectedBatches = {}, fallbackBatch = "") => {
+  const list = [];
+  if (selectedBatches && typeof selectedBatches === "object") {
+    for (const val of Object.values(selectedBatches)) {
+      if (Array.isArray(val)) {
+        for (const slot of val) {
+          const clean = String(slot || "").trim();
+          if (clean && !list.includes(clean)) list.push(clean);
+        }
+      } else if (typeof val === "string" && val.trim()) {
+        if (!list.includes(val.trim())) list.push(val.trim());
+      }
+    }
+  }
+  if (list.length === 0 && fallbackBatch) {
+    const clean = String(fallbackBatch).trim();
+    if (clean) list.push(clean);
+  }
+  return list;
+};
+
 const extractStudentProfile = (student) => {
+  const interestedDepartments = Array.isArray(student.interestedDepartments)
+    ? student.interestedDepartments.map((d) => String(d || "").trim()).filter(Boolean)
+    : [];
+  const batchList = extractMaktabBatches(
+    student.selectedBatches,
+    student.batch || student.shift || "",
+  );
+
+  let department = interestedDepartments.join(", ") || String(student.department || "").trim();
+  let batch = batchList.join(", ");
   let className = "N/A";
   let division = "";
   let divisionKey = "none";
   let academyType = "";
   let residentialType = "অনাবাসিক";
 
-  if (student.divisionAcademy?.active) {
+  if (department) {
+    division = department;
+    className = batch ? `${department} (${batch})` : department;
+    if (department.includes("হিফজ")) divisionKey = "hifz";
+    else if (department.includes("মাকতাব")) divisionKey = "maktab";
+    else if (department.includes("ফরজে আইন")) divisionKey = "farze_ain";
+    else if (department.includes("মাস্তুরাত")) divisionKey = "masturat";
+    else divisionKey = "course";
+  } else if (student.divisionAcademy?.active) {
     className = student.divisionAcademy.class || "N/A";
     divisionKey = "academy";
     academyType = student.divisionAcademy.academyType || "";
     division = academyType ? `একাডেমিক (${academyType})` : "একাডেমিক";
+    department = division;
     residentialType = student.divisionAcademy.type || "অনাবাসিক";
   } else if (student.divisionPreHifz?.active) {
     className = student.divisionPreHifz.class || "প্রি-হিফজ";
     divisionKey = "preHifz";
     division = "প্রি-হিফজ";
+    department = division;
     residentialType = student.divisionPreHifz.type || "অনাবাসিক";
   } else if (student.divisionHifz?.active) {
     className = student.divisionHifz.class || "হিফজ";
     divisionKey = "hifz";
     division = "হিফজ";
+    department = division;
     residentialType = student.divisionHifz.type || "আবাসিক";
   } else {
     className =
+      student.currentClass ||
       student.officeUse?.recommendedClass ||
       student.previousClass ||
       student.className ||
       "N/A";
     division = "সাধারণ";
+    department = "আফটার স্কুল মাকতাব";
   }
 
   const resTypeLower = String(residentialType || "").toLowerCase();
@@ -130,11 +181,49 @@ const extractStudentProfile = (student) => {
     !resTypeLower.includes("ডে-কেয়ার") &&
     !resTypeLower.includes("ডে-কেয়ার");
 
+  const officeAdmissionFee = parseNumericAmount(student.officeUse?.admissionFee);
+  const officeMonthlyFee = parseNumericAmount(student.officeUse?.monthlyFee);
+  const academicCondition = String(
+    student.officeUse?.academicCondition ||
+      student.officeUse?.initialArabicStatus ||
+      student.academicCondition ||
+      "",
+  ).trim();
+  const admissionNo = String(
+    student.admissionNo || student.studentId || "",
+  ).trim();
+  const formNo = String(student.formNo || "").trim();
+  const studentStatus = String(
+    student.studentStatus || student.admissionType || "নতুন",
+  ).trim();
+  const gender = String(student.gender || "").trim();
+
   return {
     _id: student._id,
     studentId: String(student.studentId || ""),
-    name: student.studentNameBangla || student.studentNameEnglish || "N/A",
+    admissionNo,
+    formNo,
+    admissionDate: student.admissionDate || "",
+    studentStatus,
+    admissionType: studentStatus,
+    gender,
+    name:
+      student.studentNameBangla ||
+      student.fullName ||
+      student.studentNameEnglish ||
+      "N/A",
     nameEn: student.studentNameEnglish || "",
+    department,
+    interestedDepartments,
+    batch: batch || "—",
+    batches: batchList,
+    selectedBatches: student.selectedBatches || {},
+    currentSchool: student.currentSchool || student.currentSchoolName || "",
+    currentClass: student.currentClass || "",
+    classPosition: student.classPosition || "",
+    academicCondition,
+    officeAdmissionFee,
+    officeMonthlyFee,
     className,
     roll: student.roll || student.officeUse?.rollNumber || "",
     division,
@@ -142,9 +231,12 @@ const extractStudentProfile = (student) => {
     academyType,
     residentialType: isResidential ? "আবাসিক" : residentialType || "অনাবাসিক",
     isResidential,
-    sessionYear: student.sessionYear || "",
+    sessionYear: student.sessionYear || student.academicYear || "",
     fatherName: student.fatherNameBangla || student.fatherNameEnglish || "",
-    fatherMobile: student.fatherMobile || student.guardianMobile || "",
+    fatherMobile:
+      student.fatherMobile || student.guardianMobile || "",
+    guardianName: student.guardianNameAbsentParents || "",
+    guardianMobile: student.guardianMobile || student.fatherMobile || "",
     photo: student.studentImage || student.photoUrl || "",
     createdAt: student.createdAt || null,
   };
@@ -152,7 +244,9 @@ const extractStudentProfile = (student) => {
 
 const resolveFeeRatesForStudent = (profile, dbCategories = []) => {
   const categories = Array.isArray(dbCategories) ? dbCategories : [];
-  const normalizedClass = String(profile.className || "").trim().toLowerCase();
+  const normalizedClass = String(profile.department || profile.className || "")
+    .trim()
+    .toLowerCase();
 
   const findCategoryFee = (matchFn) => {
     const found = categories.find(
@@ -179,9 +273,11 @@ const resolveFeeRatesForStudent = (profile, dbCategories = []) => {
       !n.includes("("),
   );
   const monthlyTuition =
-    classSpecificTuition ??
-    genericTuition ??
-    getDefaultMonthlyTuitionByClass(profile.className);
+    profile.officeMonthlyFee > 0
+      ? profile.officeMonthlyFee
+      : (classSpecificTuition ??
+        genericTuition ??
+        getDefaultMonthlyTuitionByClass(profile.className));
 
   const boardingOverride = findCategoryFee(
     (n) => n.includes("বোর্ডিং") || n.includes("আবাসিক"),
@@ -192,9 +288,16 @@ const resolveFeeRatesForStudent = (profile, dbCategories = []) => {
 
   const sessionOverride = findCategoryFee(
     (n) =>
-      n.includes("সেশন ভর্তি ফি") || n.includes("সেশন ফি") || n === "সেশন",
+      n.includes("ভর্তি ফি") ||
+      n.includes("সেশন ভর্তি ফি") ||
+      n.includes("সেশন ফি") ||
+      n === "সেশন",
   );
-  const sessionFee = sessionOverride ?? DEFAULT_FEE_CHART.sessionFee;
+  const admissionFee =
+    profile.officeAdmissionFee > 0
+      ? profile.officeAdmissionFee
+      : (sessionOverride ?? DEFAULT_FEE_CHART.sessionFee);
+  const sessionFee = admissionFee;
 
   const examFeeOverride = findCategoryFee(
     (n) => n.includes("পরীক্ষা ফি") || n.includes("পরীক্ষার ফি"),
@@ -203,8 +306,13 @@ const resolveFeeRatesForStudent = (profile, dbCategories = []) => {
     (n) => n.includes("সফটওয়্যার") || n.includes("সফটওয়্যার"),
   );
 
+  const advanceThreeMonthsFee = round2(monthlyTuition * 3);
+
   return {
+    admissionFee: round2(admissionFee),
     monthlyTuition: round2(monthlyTuition),
+    advanceThreeMonthsFee,
+    admissionPlusAdvanceTotal: round2(admissionFee + advanceThreeMonthsFee),
     monthlyBoarding: round2(monthlyBoarding),
     expectedMonthlyTotal: round2(monthlyTuition + monthlyBoarding),
     sessionFee: round2(sessionFee),

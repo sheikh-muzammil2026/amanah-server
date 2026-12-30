@@ -71,15 +71,23 @@ function classTeacherRoutes(collections, authHelpers, database) {
         teacherName,
         teacherUserId = "",
         className,
+        department = "",
+        batch = "",
         division = "all",
         section = "",
         sessionYear = institutionConfig.academics.currentSessionBn,
       } = req.body || {};
 
       const cleanEmail = String(teacherEmail || "").trim().toLowerCase();
-      const cleanClass = String(className || "").trim();
-      const cleanDivision = String(division || "all").trim();
-      const cleanSection = String(section || "").trim();
+      const cleanDepartment = String(department || "").trim();
+      const cleanBatch = String(batch || "").trim();
+      const cleanClass =
+        String(className || "").trim() ||
+        (cleanDepartment && cleanBatch
+          ? `${cleanDepartment} — ${cleanBatch}`
+          : cleanDepartment);
+      const cleanDivision = cleanDepartment || String(division || "all").trim();
+      const cleanSection = cleanBatch || String(section || "").trim();
       const cleanYear = sanitizeYear(
         sessionYear,
         institutionConfig.academics.currentSessionBn,
@@ -88,17 +96,23 @@ function classTeacherRoutes(collections, authHelpers, database) {
       if (!cleanEmail || !cleanClass) {
         return res.status(400).json({
           success: false,
-          message: "শিক্ষকের ইমেইল এবং শ্রেণি নির্বাচন করা আবশ্যক।",
+          message: "শিক্ষকের ইমেইল এবং বিভাগ/ব্যাচ নির্বাচন করা আবশ্যক।",
         });
       }
 
       const now = new Date();
-      const filter = {
-        className: cleanClass,
-        division: cleanDivision,
-        section: cleanSection,
-        sessionYear: cleanYear,
-      };
+      const filter = cleanDepartment
+        ? {
+            department: cleanDepartment,
+            batch: cleanBatch,
+            sessionYear: cleanYear,
+          }
+        : {
+            className: cleanClass,
+            division: cleanDivision,
+            section: cleanSection,
+            sessionYear: cleanYear,
+          };
 
       const updateDoc = {
         $set: {
@@ -106,6 +120,8 @@ function classTeacherRoutes(collections, authHelpers, database) {
           teacherEmail: cleanEmail,
           teacherName: String(teacherName || cleanEmail).trim(),
           className: cleanClass,
+          department: cleanDepartment || cleanClass,
+          batch: cleanBatch,
           division: cleanDivision,
           section: cleanSection,
           sessionYear: cleanYear,
@@ -124,7 +140,7 @@ function classTeacherRoutes(collections, authHelpers, database) {
 
       res.status(200).json({
         success: true,
-        message: `"${cleanClass}" শ্রেণির শ্রেণি শিক্ষক হিসেবে ${saved.teacherName} সফলভাবে নির্ধারিত হয়েছেন।`,
+        message: `"${cleanClass}" এর দায়িত্বপ্রাপ্ত শিক্ষক হিসেবে ${saved.teacherName} সফলভাবে নির্ধারিত হয়েছেন।`,
         data: { ...saved, _id: String(saved._id) },
       });
     } catch (err) {
@@ -201,17 +217,45 @@ function classTeacherRoutes(collections, authHelpers, database) {
         assignments.map(async (asgn) => {
           let students = [];
           if (includeStudents && studentsCollection) {
-            const stuQuery = {
-              $or: [
-                { "divisionAcademy.class": asgn.className },
-                { "divisionHifz.class": asgn.className },
-                { "divisionPreHifz.class": asgn.className },
-              ],
-              status: { $regex: /^approved$/i },
-              activity: "active",
-            };
+            const stuAnd = [
+              { status: { $regex: /^approved$/i } },
+              { activity: "active" },
+            ];
+
+            if (asgn.department) {
+              stuAnd.push({
+                $or: [
+                  { interestedDepartments: asgn.department },
+                  { department: asgn.department },
+                  { "divisionAcademy.class": asgn.className },
+                  { "divisionHifz.class": asgn.className },
+                  { "divisionPreHifz.class": asgn.className },
+                ],
+              });
+              if (asgn.batch) {
+                stuAnd.push({
+                  $or: [
+                    { "selectedBatches.afterSchoolMaktab": asgn.batch },
+                    { "selectedBatches.afterSchoolHifz": asgn.batch },
+                    { "selectedBatches.farzeAin": asgn.batch },
+                    { "selectedBatches.masturat": asgn.batch },
+                    { batch: asgn.batch },
+                  ],
+                });
+              }
+            } else {
+              stuAnd.push({
+                $or: [
+                  { interestedDepartments: asgn.className },
+                  { "divisionAcademy.class": asgn.className },
+                  { "divisionHifz.class": asgn.className },
+                  { "divisionPreHifz.class": asgn.className },
+                ],
+              });
+            }
+
             const rawStudents = await studentsCollection
-              .find(stuQuery)
+              .find({ $and: stuAnd })
               .sort({ roll: 1, studentId: 1 })
               .collation({ locale: "en", numericOrdering: true })
               .toArray()
@@ -222,9 +266,12 @@ function classTeacherRoutes(collections, authHelpers, database) {
               return {
                 _id: String(s._id),
                 studentId: p.studentId,
+                admissionNo: p.admissionNo,
                 name: p.name,
                 roll: p.roll,
                 className: p.className,
+                department: p.department,
+                batch: p.batch,
                 division: p.division,
               };
             });
@@ -233,6 +280,8 @@ function classTeacherRoutes(collections, authHelpers, database) {
           return {
             _id: String(asgn._id),
             className: asgn.className,
+            department: asgn.department || asgn.division || asgn.className,
+            batch: asgn.batch || asgn.section || "",
             division: asgn.division || "all",
             section: asgn.section || "",
             sessionYear: asgn.sessionYear || "",

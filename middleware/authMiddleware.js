@@ -88,7 +88,7 @@ const requireAdmin = (getAuthUser) => {
 };
 
 /**
- * Middleware factory for Student/Parent portal endpoints (Admins also allowed for support)
+ * Middleware factory for Student/Parent portal endpoints (strictly student & parent roles only)
  */
 const requireStudentOrParent = (getAuthUser) => {
   return async (req, res, next) => {
@@ -106,7 +106,7 @@ const requireStudentOrParent = (getAuthUser) => {
           message: "আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে।",
         });
       }
-      if (!isStudentOrParentUser(user) && !isAdminUser(user)) {
+      if (!isStudentOrParentUser(user)) {
         return res.status(403).json({
           success: false,
           message: "এই পোর্টালে প্রবেশের অনুমতি আপনার নেই।",

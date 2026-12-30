@@ -1,7 +1,10 @@
 const express = require("express");
 const { ObjectId } = require("mongodb");
 const institutionConfig = require("../config/institutionConfig");
-const { getStudentLiveLedger } = require("../utils/studentFinanceLedger");
+const {
+  extractStudentProfile,
+  getStudentLiveLedger,
+} = require("../utils/studentFinanceLedger");
 
 function admitCardRoutes(collections, helpers) {
   const router = express.Router();
@@ -124,28 +127,14 @@ function admitCardRoutes(collections, helpers) {
 
       // ৫. প্রত্যেক স্টুডেন্টের জন্য এডমিট কার্ডের ডাটা সাজানো
       const admitCards = students.map((student) => {
-        // স্টুডেন্টের একটিভ বিভাগ ও শ্রেণি বের করা
-        let divisionKey = "none";
-        let divisionName = "অন্যান্য";
-        let className = "N/A";
-        let academyType = "";
-
-        if (student.divisionPreHifz?.active) {
-          divisionKey = "preHifz";
-          divisionName = "প্রি-হিফজ";
-          className = student.divisionPreHifz.class || "N/A";
-        } else if (student.divisionHifz?.active) {
-          divisionKey = "hifz";
-          divisionName = "হিফজ";
-          className = student.divisionHifz.class || "N/A";
-        } else if (student.divisionAcademy?.active) {
-          divisionKey = "academy";
-          divisionName = "একাডেমিক";
-          className = student.divisionAcademy.class || "N/A";
-          academyType = student.divisionAcademy.academyType || "";
-        } else {
-          className = student.officeUse?.recommendedClass || "N/A";
-        }
+        const profile = extractStudentProfile(student);
+        const divisionKey = profile.divisionKey || "none";
+        const divisionName = profile.department || profile.division || "আফটার স্কুল মাকতাব";
+        const className =
+          (profile.interestedDepartments && profile.interestedDepartments[0]) ||
+          profile.className ||
+          "N/A";
+        const academyType = profile.academyType || "";
 
         // সংশ্লিষ্ট রুটিন খোঁজা (বিভাগ অনুযায়ী বা generic)
         const routine =
@@ -194,7 +183,11 @@ function admitCardRoutes(collections, helpers) {
         return {
           _id: student._id,
           studentId: student.studentId,
-          roll: student.roll || seatPlan?.roll || "N/A",
+          admissionNo: profile.admissionNo || student.studentId,
+          department: profile.department || divisionName,
+          batch: profile.batch || "—",
+          studentStatus: profile.studentStatus || "নতুন",
+          roll: student.roll || seatPlan?.roll || profile.admissionNo || "N/A",
           studentNameBangla:
             student.studentNameBangla || student.studentNameEnglish || "N/A",
           studentNameEnglish: student.studentNameEnglish || "N/A",
