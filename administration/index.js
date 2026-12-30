@@ -36,31 +36,45 @@ function administrationRoutes(app, db) {
       const { page = 1, limit = 10, search = "", role = "all", status = "all" } = req.query;
       const col = await getTargetCollection(db);
 
-      const query = {};
+      const andClauses = [];
       if (search && search.trim()) {
         const regex = new RegExp(search.trim(), "i");
-        query.$or = [{ name: regex }, { email: regex }, { phone: regex }];
+        andClauses.push({
+          $or: [{ name: regex }, { email: regex }, { phone: regex }],
+        });
       }
 
       if (role && role !== "all") {
-        const cleanFilterRole = role.trim().toLowerCase();
-        if (cleanFilterRole === "superadmin" || cleanFilterRole === "super_admin") {
-          query.role = { $regex: /^(superadmin|super_admin)$/i };
+        const cleanFilterRole = role.trim().toLowerCase().replace(/\s+/g, "_");
+        if (
+          cleanFilterRole === "superadmin" ||
+          cleanFilterRole === "super_admin" ||
+          cleanFilterRole === "super-admin"
+        ) {
+          andClauses.push({
+            role: { $regex: /^(superadmin|super_admin|super-admin|super\s+admin)$/i },
+          });
         } else {
-          query.role = { $regex: new RegExp(`^${role.trim()}$`, "i") };
+          andClauses.push({
+            role: { $regex: new RegExp(`^${role.trim()}$`, "i") },
+          });
         }
       }
 
       if (status && status !== "all") {
         if (status === "banned") {
-          query.$or = [{ isBanned: true }, { status: "banned" }];
+          andClauses.push({
+            $or: [{ isBanned: true }, { status: "banned" }],
+          });
         } else if (status === "active") {
-          query.$and = [
+          andClauses.push(
             { isBanned: { $ne: true } },
             { status: { $ne: "banned" } },
-          ];
+          );
         }
       }
+
+      const query = andClauses.length > 0 ? { $and: andClauses } : {};
 
       const pageNum = Math.max(1, parseInt(page, 10) || 1);
       const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));

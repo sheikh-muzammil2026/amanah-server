@@ -30,9 +30,17 @@ function auditLogRoutes(collections, authHelpers, database) {
       const andClauses = [];
 
       if (role && role !== "all") {
-        const cleanRole = String(role).trim().toLowerCase();
-        if (cleanRole === "superadmin" || cleanRole === "super_admin") {
-          andClauses.push({ "actor.role": { $in: ["superadmin", "super_admin"] } });
+        const cleanRole = String(role).trim().toLowerCase().replace(/\s+/g, "_");
+        if (
+          cleanRole === "superadmin" ||
+          cleanRole === "super_admin" ||
+          cleanRole === "super-admin"
+        ) {
+          andClauses.push({
+            "actor.role": {
+              $in: ["superadmin", "super_admin", "super-admin", "super admin"],
+            },
+          });
         } else {
           andClauses.push({ "actor.role": cleanRole });
         }

@@ -56,7 +56,7 @@ function createLeaveApplicationRoutes(collections, authHelpers = {}, database) {
 
   const requireAdminLeaveAccess = getAuthUser
     ? requireRolesOrPermissions(getAuthUser, {
-        roles: ["admin", "superadmin"],
+        roles: ["admin", "superadmin", "super_admin"],
         permissions: ["manage_users", "manage_teachers", "manage_attendance"],
       })
     : (req, res) =>

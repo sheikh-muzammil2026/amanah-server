@@ -12,8 +12,15 @@ const sanitizeYear = (yearStr, fallback = "") => {
 const bnToEnDigits = (val = "") =>
   String(val || "").replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)));
 
-// রোল নরমালাইজেশন হেল্পার
-const normalizeRole = (role = "") => String(role || "").trim().toLowerCase();
+// রোল নরমালাইজেশন হেল্পার (superadmin, super_admin, super-admin, super admin সমর্থিত)
+const normalizeRole = (role = "") => {
+  const cleaned = String(role || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+  if (cleaned === "super-admin") return "super_admin";
+  return cleaned;
+};
 
 // সুপার অ্যাডমিন রোল যাচাই হেল্পার (superadmin ও super_admin উভয়ই সমর্থিত)
 const isSuperAdminUser = (user) => {

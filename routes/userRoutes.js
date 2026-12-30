@@ -33,16 +33,26 @@ function userRoutes(collections, helpers) {
         });
       }
 
-      const query = {};
+      let user = null;
       if (userId) {
-        query._id = ObjectId.isValid(userId) ? new ObjectId(userId) : userId;
-      } else if (email) {
-        query.email = {
-          $regex: new RegExp(`^${String(email).trim()}$`, "i"),
-        };
+        const idStr = String(userId).trim();
+        const idOr = [{ _id: idStr }, { id: idStr }];
+        if (ObjectId.isValid(idStr)) {
+          try {
+            idOr.unshift({ _id: new ObjectId(idStr) });
+          } catch (_) {}
+        }
+        user = await usersCollection.findOne({ $or: idOr }).catch(() => null);
       }
 
-      const user = await usersCollection.findOne(query);
+      if (!user && email) {
+        const safeEmail = String(email)
+          .trim()
+          .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        user = await usersCollection
+          .findOne({ email: { $regex: new RegExp(`^${safeEmail}$`, "i") } })
+          .catch(() => null);
+      }
       if (!user) {
         return res.status(404).json({
           success: false,
@@ -428,16 +438,26 @@ function userRoutes(collections, helpers) {
         });
       }
 
-      const query = {};
+      let user = null;
       if (userId) {
-        query._id = ObjectId.isValid(userId) ? new ObjectId(userId) : userId;
-      } else if (email) {
-        query.email = {
-          $regex: new RegExp(`^${String(email).trim()}$`, "i"),
-        };
+        const idStr = String(userId).trim();
+        const idOr = [{ _id: idStr }, { id: idStr }];
+        if (ObjectId.isValid(idStr)) {
+          try {
+            idOr.unshift({ _id: new ObjectId(idStr) });
+          } catch (_) {}
+        }
+        user = await usersCollection.findOne({ $or: idOr }).catch(() => null);
       }
 
-      const user = await usersCollection.findOne(query);
+      if (!user && email) {
+        const safeEmail = String(email)
+          .trim()
+          .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        user = await usersCollection
+          .findOne({ email: { $regex: new RegExp(`^${safeEmail}$`, "i") } })
+          .catch(() => null);
+      }
       if (!user) {
         return res.status(404).json({
           success: false,

@@ -316,7 +316,18 @@ function createVerifyRoutes(collections, authHelpers, database) {
         {
           $and: [
             { $or: userOr },
-            { role: { $in: ["teacher", "principal", "vice-principal", "admin", "superadmin"] } },
+            {
+              role: {
+                $in: [
+                  "teacher",
+                  "principal",
+                  "vice-principal",
+                  "admin",
+                  "superadmin",
+                  "super_admin",
+                ],
+              },
+            },
           ],
         },
         {
@@ -419,7 +430,18 @@ function createVerifyRoutes(collections, authHelpers, database) {
         {
           $and: [
             { $or: userOr },
-            { role: { $in: ["staff", "accountant", "office", "admin", "superadmin"] } },
+            {
+              role: {
+                $in: [
+                  "staff",
+                  "accountant",
+                  "office",
+                  "admin",
+                  "superadmin",
+                  "super_admin",
+                ],
+              },
+            },
           ],
         },
         {

@@ -126,7 +126,7 @@ function createCertificateRoutes(collections, authHelpers = {}, database) {
 
   const requireCertificateAccess = getAuthUser
     ? requireRolesOrPermissions(getAuthUser, {
-        roles: ["admin", "superadmin"],
+        roles: ["admin", "superadmin", "super_admin"],
         permissions: ["manage_students", "manage_academics"],
       })
     : (req, res) =>
