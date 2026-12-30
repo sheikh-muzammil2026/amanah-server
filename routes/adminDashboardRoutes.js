@@ -8,6 +8,22 @@ const {
 const { getOffDayForDate } = require("../utils/offDayHelpers");
 const { hasCheckedInOnRecord } = require("../utils/teacherAttendanceService");
 
+const {
+  extractStudentProfile,
+  bnToEnDigits,
+} = require("../utils/studentFinanceLedger");
+
+const MAKTAB_COURSE_ORDER = [
+  "আফটার স্কুল মাকতাব",
+  "আফটার স্কুল হিফজ",
+  "ফরজে আইন বিভাগ",
+  "মাস্তুরাত বিভাগ",
+  "এস.এস.সি পরীক্ষা পরবর্তী কোর্স",
+  "এইচ.এস.সি পরীক্ষা পরবর্তী কোর্স",
+  "রমযান মাসের বিশেষ কোর্স",
+  "ভ্যাকেশন কোর্স",
+];
+
 const EN_TO_BN = {
   0: "০",
   1: "১",
@@ -88,6 +104,8 @@ function adminDashboardRoutes(collections, authHelpers, database) {
         examsList,
         totalMarksCount,
         noticesList,
+        activeStudentsForSurvey,
+        currentMonthStudentIncomes,
       ] = await Promise.all([
         // 1. Students
         db
@@ -282,6 +300,53 @@ function adminDashboardRoutes(collections, authHelpers, database) {
           .limit(5)
           .toArray()
           .catch(() => []),
+        // 5. Monthly Fee / Due Survey Data (Active Students + Current Month Student Incomes)
+        db
+          .collection("students")
+          .find(
+            { status: "Approved", activity: "active" },
+            {
+              projection: {
+                studentId: 1,
+                admissionNo: 1,
+                interestedDepartments: 1,
+                department: 1,
+                yearLevel: 1,
+                divisionAcademy: 1,
+                divisionPreHifz: 1,
+                divisionHifz: 1,
+                officeUse: 1,
+              },
+            },
+          )
+          .toArray()
+          .catch(() => []),
+        db
+          .collection("finance_incomes")
+          .find(
+            {
+              status: { $ne: "rejected" },
+              $or: [
+                { paidMonths: currentMonthKey },
+                { month: currentMonthKey },
+                { date: { $regex: `^${currentMonthKey}` } },
+              ],
+            },
+            {
+              projection: {
+                studentId: 1,
+                admissionNo: 1,
+                payerName: 1,
+                payerType: 1,
+                paidMonths: 1,
+                month: 1,
+                items: 1,
+                totalIncome: 1,
+              },
+            },
+          )
+          .toArray()
+          .catch(() => []),
       ]);
 
       // Class distribution ordered canonically
@@ -453,6 +518,112 @@ function adminDashboardRoutes(collections, authHelpers, database) {
         )
         .slice(0, 7);
 
+      // Monthly Fee & Due Survey (Paid vs Unpaid overall & per course for current month)
+      const normalizeSid = (val) =>
+        bnToEnDigits(String(val || "").trim()).replace(/^0+/, "") ||
+        bnToEnDigits(String(val || "").trim());
+
+      const paidStudentIdSet = new Set();
+      for (const tx of currentMonthStudentIncomes || []) {
+        let sid = String(tx.studentId || tx.admissionNo || "").trim();
+        if (!sid && tx.payerName && tx.payerName.includes(" / ")) {
+          sid = String(tx.payerName.split(" / ").pop() || "").trim();
+        }
+        if (!sid) continue;
+        const hasMonthlyOrTuition =
+          (Array.isArray(tx.paidMonths) &&
+            tx.paidMonths.includes(currentMonthKey)) ||
+          (Array.isArray(tx.items) &&
+            tx.items.some((it) =>
+              /টিউশন|বেতন|মাসিক|অগ্রিম|tuition|monthly|fee/i.test(
+                String(it?.head || ""),
+              ),
+            )) ||
+          Number(tx.totalIncome || 0) > 0;
+        if (hasMonthlyOrTuition) {
+          paidStudentIdSet.add(normalizeSid(sid));
+        }
+      }
+
+      const courseSurveyMap = {};
+      let surveyPaidCount = 0;
+      let surveyUnpaidCount = 0;
+      let surveyEstimatedDueAmount = 0;
+
+      for (const stu of activeStudentsForSurvey || []) {
+        const prof = extractStudentProfile(stu);
+        const courseName =
+          (Array.isArray(prof.interestedDepartments) &&
+            prof.interestedDepartments[0]) ||
+          prof.department ||
+          "আফটার স্কুল মাকতাব";
+        const sidNorm = normalizeSid(prof.studentId || prof.admissionNo);
+        const admNorm = normalizeSid(prof.admissionNo || prof.studentId);
+        const isPaid =
+          (sidNorm && paidStudentIdSet.has(sidNorm)) ||
+          (admNorm && paidStudentIdSet.has(admNorm));
+
+        if (!courseSurveyMap[courseName]) {
+          courseSurveyMap[courseName] = {
+            courseName,
+            total: 0,
+            paidCount: 0,
+            unpaidCount: 0,
+          };
+        }
+        courseSurveyMap[courseName].total += 1;
+        if (isPaid) {
+          courseSurveyMap[courseName].paidCount += 1;
+          surveyPaidCount += 1;
+        } else {
+          courseSurveyMap[courseName].unpaidCount += 1;
+          surveyUnpaidCount += 1;
+          surveyEstimatedDueAmount += Number(prof.officeMonthlyFee || 0);
+        }
+      }
+
+      const orderedSurveyCourses = [];
+      const seenCourses = new Set();
+      for (const c of MAKTAB_COURSE_ORDER) {
+        if (courseSurveyMap[c]) {
+          const entry = courseSurveyMap[c];
+          orderedSurveyCourses.push({
+            ...entry,
+            paidPercentage:
+              entry.total > 0
+                ? Math.round((entry.paidCount / entry.total) * 100)
+                : 0,
+          });
+          seenCourses.add(c);
+        }
+      }
+      for (const [c, entry] of Object.entries(courseSurveyMap)) {
+        if (!seenCourses.has(c)) {
+          orderedSurveyCourses.push({
+            ...entry,
+            paidPercentage:
+              entry.total > 0
+                ? Math.round((entry.paidCount / entry.total) * 100)
+                : 0,
+          });
+        }
+      }
+
+      const surveyTotalStudents = surveyPaidCount + surveyUnpaidCount;
+      const monthlyFeeSurvey = {
+        monthKey: currentMonthKey,
+        monthLabel: currentMonthLabel,
+        totalStudents: surveyTotalStudents,
+        paidCount: surveyPaidCount,
+        unpaidCount: surveyUnpaidCount,
+        collectionRate:
+          surveyTotalStudents > 0
+            ? Math.round((surveyPaidCount / surveyTotalStudents) * 100)
+            : 0,
+        estimatedDueAmount: Math.round(surveyEstimatedDueAmount),
+        courseBreakdown: orderedSurveyCourses,
+      };
+
       res.status(200).json({
         success: true,
         data: {
@@ -501,8 +672,9 @@ function adminDashboardRoutes(collections, authHelpers, database) {
               net: monthNet,
             },
             monthlyComparison,
+            monthlyFeeSurvey,
             recentTransactions: mergedTransactions,
-            duesTotal: 0,
+            duesTotal: surveyEstimatedDueAmount,
           },
           academics: {
             activeExam:

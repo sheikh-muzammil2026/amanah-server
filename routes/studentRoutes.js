@@ -32,6 +32,7 @@ function studentRoutes(collections, helpers) {
         class: className,
         department,
         course,
+        yearLevel,
         batch,
         shift,
         studentStatus,
@@ -40,6 +41,7 @@ function studentRoutes(collections, helpers) {
         status,
         search,
         sessionYear,
+        academicYear,
         division,
         academyType,
         type,
@@ -74,14 +76,32 @@ function studentRoutes(collections, helpers) {
         });
       }
 
-      if (sessionYear && sessionYear !== "all") {
-        const cleanSessionYear = sanitizeYear(sessionYear);
+      const activeSessionYear = sessionYear || academicYear;
+      if (activeSessionYear && activeSessionYear !== "all") {
+        const cleanSessionYear = sanitizeYear(activeSessionYear);
         andClauses.push({
           $or: [
             { sessionYear: { $regex: new RegExp(`^${cleanSessionYear}`) } },
             { academicYear: { $regex: new RegExp(`^${cleanSessionYear}`) } },
           ],
         });
+      }
+
+      // Year Level (বর্ষ: ১ম বর্ষ – ৫ম বর্ষ) filter
+      const cleanYearLevel = String(yearLevel || "").trim();
+      if (cleanYearLevel && cleanYearLevel !== "all") {
+        if (cleanYearLevel === "১ম বর্ষ") {
+          andClauses.push({
+            $or: [
+              { yearLevel: cleanYearLevel },
+              { yearLevel: { $exists: false } },
+              { yearLevel: null },
+              { yearLevel: "" },
+            ],
+          });
+        } else {
+          andClauses.push({ yearLevel: cleanYearLevel });
+        }
       }
 
       // After School Maktab Department / Course filter (with legacy fallbacks)

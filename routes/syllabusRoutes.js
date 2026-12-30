@@ -25,27 +25,29 @@ function syllabusRoutes(collectionsOrApp, helpers, database) {
   const { syllabusCollection } = collections;
   const { getAuthUser, isAdminUser } = authHelpers;
 
-  // সিলেবাস কালেকশন অটো-সিড ফাংশন
+  // সিলেবাস কালেকশন অটো-সিঙ্ক ফাংশন (আফটার স্কুল মাকতাবের ৮টি কোর্স ও ৮টি নির্ধারিত বিষয়)
   const ensureSyllabusData = async () => {
     try {
-      const count = await syllabusCollection.countDocuments();
-      if (count === 0) {
-        await syllabusCollection.insertMany(DEFAULT_SYLLABUS);
-        console.log("Initial syllabus collection seeded successfully.");
-      } else {
-        for (const item of DEFAULT_SYLLABUS) {
-          await syllabusCollection.updateOne(
-            { class: item.class },
-            { $setOnInsert: item },
-            { upsert: true },
-          );
-        }
+      const maktabCourseNames = DEFAULT_SYLLABUS.map((item) => item.class);
+      for (const item of DEFAULT_SYLLABUS) {
+        await syllabusCollection.updateOne(
+          { class: item.class },
+          {
+            $set: {
+              department: item.department,
+              class: item.class,
+              course: item.class,
+              order: item.order,
+              subjects: item.subjects,
+            },
+          },
+          { upsert: true },
+        );
       }
-      // চতুর্থ শ্রেণির সিলেবাস থেকে "বাংলাদেশ ও বিশ্বপরিচয়" / "বাউবি" স্বয়ংক্রিয়ভাবে অপসারণ
-      await syllabusCollection.updateMany(
-        { class: "চতুর্থ" },
-        { $pull: { subjects: { $in: CLASS_FOUR_EXCLUDED_BGS_NAMES } } },
-      );
+      // Remove legacy aimhabiganj Play-Class 10 syllabus docs so dropdowns only list Maktab courses
+      await syllabusCollection.deleteMany({
+        class: { $nin: maktabCourseNames },
+      });
     } catch (err) {
       console.error("Error ensuring syllabus data:", err);
     }
@@ -77,7 +79,7 @@ function syllabusRoutes(collectionsOrApp, helpers, database) {
         }
         return res.status(404).json({
           success: false,
-          message: `শ্রেণি "${className}"-এর জন্য কোনো সিলেবাস পাওয়া যায়নি।`,
+          message: `কোর্স "${className}"-এর জন্য কোনো সিলেবাস পাওয়া যায়নি।`,
           subjects: [],
         });
       }

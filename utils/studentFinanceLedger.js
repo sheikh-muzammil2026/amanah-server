@@ -215,6 +215,7 @@ const extractStudentProfile = (student) => {
     nameEn: student.studentNameEnglish || "",
     department,
     interestedDepartments,
+    yearLevel: String(student.yearLevel || "১ম বর্ষ").trim(),
     batch: batch || "—",
     batches: batchList,
     selectedBatches: student.selectedBatches || {},

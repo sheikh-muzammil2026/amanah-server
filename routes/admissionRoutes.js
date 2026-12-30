@@ -53,6 +53,7 @@ function admissionRoutes(collections, helpers) {
       );
       sanitized.studentStatus = resolvedStatus;
       sanitized.admissionType = resolvedStatus;
+      sanitized.yearLevel = cleanString(sanitized.yearLevel || "১ম বর্ষ") || "১ম বর্ষ";
 
       if (sanitized.permanentAddress && typeof sanitized.permanentAddress === "object") {
         const upazila = cleanString(
@@ -180,6 +181,11 @@ function admissionRoutes(collections, helpers) {
       }
       if (req.body?.admissionDate !== undefined && cleanString(req.body.admissionDate)) {
         updateDoc.$set.admissionDate = cleanString(req.body.admissionDate);
+      }
+      if (req.body?.yearLevel !== undefined && cleanString(req.body.yearLevel)) {
+        updateDoc.$set.yearLevel = cleanString(req.body.yearLevel);
+      } else if (!existingStudent.yearLevel) {
+        updateDoc.$set.yearLevel = "১ম বর্ষ";
       }
       const requestedAdmissionNo = cleanString(req.body?.admissionNo);
 

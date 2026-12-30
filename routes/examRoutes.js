@@ -764,34 +764,63 @@ function examRoutes(collections, helpers, database) {
    */
   router.get("/api/exams/attendance-sheet", async (req, res) => {
     try {
-      const { className, examName } = req.query;
+      const { className, yearLevel, batch, examName } = req.query;
 
       if (!className || !examName) {
         return res.status(400).json({
           success: false,
-          message: "className এবং examName উভয়ই প্রয়োজন।",
+          message: "কোর্স এবং পরীক্ষার নাম উভয়ই প্রয়োজন।",
         });
       }
 
-      // ১. স্টুডেন্টদের তালিকা খোঁজা (নির্দিষ্ট বিভাগ/কোর্স বা শ্রেণি, Approved এবং Active স্ট্যাটাস)
-      const query = {
-        status: "Approved",
-        activity: "active",
-        $or: [
-          { interestedDepartments: className },
-          { department: className },
-          {
-            "divisionPreHifz.active": true,
-            "divisionPreHifz.class": className,
-          },
-          { "divisionHifz.active": true, "divisionHifz.class": className },
-          {
-            "divisionAcademy.active": true,
-            "divisionAcademy.class": className,
-          },
-          { "officeUse.recommendedClass": className },
-        ],
-      };
+      // ১. স্টুডেন্টদের তালিকা খোঁজা (নির্দিষ্ট কোর্স, বর্ষ ও ব্যাচ, Approved এবং Active স্ট্যাটাস)
+      const andClauses = [
+        { status: "Approved" },
+        { activity: "active" },
+        {
+          $or: [
+            { interestedDepartments: className },
+            { department: className },
+            {
+              "divisionPreHifz.active": true,
+              "divisionPreHifz.class": className,
+            },
+            { "divisionHifz.active": true, "divisionHifz.class": className },
+            {
+              "divisionAcademy.active": true,
+              "divisionAcademy.class": className,
+            },
+            { "officeUse.recommendedClass": className },
+          ],
+        },
+      ];
+      if (yearLevel && yearLevel !== "all") {
+        if (yearLevel === "১ম বর্ষ") {
+          andClauses.push({
+            $or: [
+              { yearLevel },
+              { yearLevel: { $exists: false } },
+              { yearLevel: null },
+              { yearLevel: "" },
+            ],
+          });
+        } else {
+          andClauses.push({ yearLevel: String(yearLevel).trim() });
+        }
+      }
+      if (batch && batch !== "all") {
+        const cleanBatch = String(batch).trim();
+        andClauses.push({
+          $or: [
+            { "selectedBatches.afterSchoolMaktab": cleanBatch },
+            { "selectedBatches.afterSchoolHifz": cleanBatch },
+            { "selectedBatches.farzeAin": cleanBatch },
+            { "selectedBatches.masturat": cleanBatch },
+            { batch: cleanBatch },
+          ],
+        });
+      }
+      const query = { $and: andClauses };
 
       const students = await studentsCollection
         .find(query)

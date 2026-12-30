@@ -548,6 +548,8 @@ function resultRoutes(collectionsOrApp, helpers, database) {
     try {
       const {
         class: studentClass,
+        yearLevel,
+        batch,
         subject,
         year,
         examType,
@@ -558,7 +560,7 @@ function resultRoutes(collectionsOrApp, helpers, database) {
       if (!studentClass || !subject) {
         return res.status(400).json({
           success: false,
-          message: "শ্রেণি (Class) এবং বিষয় (Subject) প্রয়োজনীয়।",
+          message: "কোর্স এবং বিষয় (Subject) প্রয়োজনীয়।",
         });
       }
 
@@ -579,6 +581,21 @@ function resultRoutes(collectionsOrApp, helpers, database) {
         subject: subject,
         year: { $regex: new RegExp(`^${cleanYear}`) },
       };
+      if (yearLevel && yearLevel !== "all") {
+        if (yearLevel === "১ম বর্ষ") {
+          query.$or = [
+            { yearLevel },
+            { yearLevel: { $exists: false } },
+            { yearLevel: null },
+            { yearLevel: "" },
+          ];
+        } else {
+          query.yearLevel = String(yearLevel).trim();
+        }
+      }
+      if (batch && batch !== "all") {
+        query.batch = String(batch).trim();
+      }
 
       const marks = await marksCollection.find(query).toArray();
 
@@ -631,6 +648,8 @@ function resultRoutes(collectionsOrApp, helpers, database) {
     try {
       const {
         class: className,
+        yearLevel,
+        batch,
         year,
         term,
         examType,
@@ -663,18 +682,47 @@ function resultRoutes(collectionsOrApp, helpers, database) {
 
       const targetYear = sanitizeYear(year, institutionConfig.academics.currentSessionBn);
 
-      // ১. ডায়নামিক ফিল্টার অবজেক্ট দিয়ে ওই বিভাগ/কোর্স বা শ্রেণির Approved এবং Active শিক্ষার্থীদের খুঁজে বের করা
-      const studentQuery = {
-        $or: [
-          { interestedDepartments: className },
-          { department: className },
-          { "divisionAcademy.class": className },
-          { "divisionHifz.class": className },
-          { "divisionPreHifz.class": className },
-        ],
-        status: { $regex: /^approved$/i },
-        activity: "active",
-      };
+      // ১. ডায়নামিক ফিল্টার অবজেক্ট দিয়ে ওই কোর্স, বর্ষ ও ব্যাচের Approved এবং Active শিক্ষার্থীদের খুঁজে বের করা
+      const studentAndClauses = [
+        {
+          $or: [
+            { interestedDepartments: className },
+            { department: className },
+            { "divisionAcademy.class": className },
+            { "divisionHifz.class": className },
+            { "divisionPreHifz.class": className },
+          ],
+        },
+        { status: { $regex: /^approved$/i } },
+        { activity: "active" },
+      ];
+      if (yearLevel && yearLevel !== "all") {
+        if (yearLevel === "১ম বর্ষ") {
+          studentAndClauses.push({
+            $or: [
+              { yearLevel },
+              { yearLevel: { $exists: false } },
+              { yearLevel: null },
+              { yearLevel: "" },
+            ],
+          });
+        } else {
+          studentAndClauses.push({ yearLevel: String(yearLevel).trim() });
+        }
+      }
+      if (batch && batch !== "all") {
+        const cleanBatch = String(batch).trim();
+        studentAndClauses.push({
+          $or: [
+            { "selectedBatches.afterSchoolMaktab": cleanBatch },
+            { "selectedBatches.afterSchoolHifz": cleanBatch },
+            { "selectedBatches.farzeAin": cleanBatch },
+            { "selectedBatches.masturat": cleanBatch },
+            { batch: cleanBatch },
+          ],
+        });
+      }
+      const studentQuery = { $and: studentAndClauses };
 
       const pageNum = Math.max(1, parseInt(page, 10) || 1);
       const limitNum = Math.max(1, parseInt(limit, 10) || 20);
@@ -1472,6 +1520,9 @@ function resultRoutes(collectionsOrApp, helpers, database) {
         });
       }
 
+      const reqYearLevel = String(req.body?.yearLevel || "১ম বর্ষ").trim() || "১ম বর্ষ";
+      const reqBatch = String(req.body?.batch || "").trim();
+
       const operations = marksData.map((student) => {
         const {
           studentId,
@@ -1519,6 +1570,9 @@ function resultRoutes(collectionsOrApp, helpers, database) {
             update: {
               $set: {
                 class: studentClass,
+                course: studentClass,
+                yearLevel: student.yearLevel || reqYearLevel,
+                ...(reqBatch ? { batch: reqBatch } : {}),
                 studentName: studentName || "N/A",
                 roll: roll || "N/A",
                 teacher: teacherEmail,
@@ -1554,28 +1608,59 @@ function resultRoutes(collectionsOrApp, helpers, database) {
    */
   router.get("/api/results/class-summary", async (req, res) => {
     try {
-      const { class: studentClass, year, examType = "term1" } = req.query;
+      const { class: studentClass, yearLevel, batch, year, examType = "term1" } = req.query;
       if (!studentClass) {
         return res.status(400).json({
           success: false,
-          message: "শ্রেণি (class) প্যারামিটার প্রদান করা আবশ্যক।",
+          message: "কোর্স (class) প্যারামিটার প্রদান করা আবশ্যক।",
         });
       }
 
       const targetYear = sanitizeYear(year, institutionConfig.academics.currentSessionBn);
       const examKey = normalizeExamKey(examType);
 
-      const classStudentQuery = {
-        $or: [
-          { "divisionAcademy.class": studentClass },
-          { "divisionHifz.class": studentClass },
-          { "divisionPreHifz.class": studentClass },
-          { "officeUse.recommendedClass": studentClass },
-          { class: studentClass },
-        ],
-        status: { $regex: /^approved$/i },
-        activity: "active",
-      };
+      const summaryAndClauses = [
+        {
+          $or: [
+            { interestedDepartments: studentClass },
+            { department: studentClass },
+            { "divisionAcademy.class": studentClass },
+            { "divisionHifz.class": studentClass },
+            { "divisionPreHifz.class": studentClass },
+            { "officeUse.recommendedClass": studentClass },
+            { class: studentClass },
+          ],
+        },
+        { status: { $regex: /^approved$/i } },
+        { activity: "active" },
+      ];
+      if (yearLevel && yearLevel !== "all") {
+        if (yearLevel === "১ম বর্ষ") {
+          summaryAndClauses.push({
+            $or: [
+              { yearLevel },
+              { yearLevel: { $exists: false } },
+              { yearLevel: null },
+              { yearLevel: "" },
+            ],
+          });
+        } else {
+          summaryAndClauses.push({ yearLevel: String(yearLevel).trim() });
+        }
+      }
+      if (batch && batch !== "all") {
+        const cleanBatch = String(batch).trim();
+        summaryAndClauses.push({
+          $or: [
+            { "selectedBatches.afterSchoolMaktab": cleanBatch },
+            { "selectedBatches.afterSchoolHifz": cleanBatch },
+            { "selectedBatches.farzeAin": cleanBatch },
+            { "selectedBatches.masturat": cleanBatch },
+            { batch: cleanBatch },
+          ],
+        });
+      }
+      const classStudentQuery = { $and: summaryAndClauses };
 
       const [students, rawMarks] = await Promise.all([
         studentsCollection

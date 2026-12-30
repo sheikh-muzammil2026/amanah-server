@@ -1027,6 +1027,7 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
         studentName,
         className,
         department,
+        yearLevel,
         batch,
         discount,
         lateFee,
@@ -1082,6 +1083,7 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
         studentName: studentName || "",
         className: className || department || "",
         department: department || className || "",
+        yearLevel: yearLevel || "১ম বর্ষ",
         batch: batch || "",
         discount: parsedDiscount,
         lateFee: parsedLateFee,
@@ -2236,6 +2238,7 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
         studentName,
         className,
         department,
+        yearLevel,
         batch,
         discount,
         lateFee,
@@ -2711,25 +2714,81 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
   });
 
   /**
-   * ৬.৩. শ্রেণি ও অনুসন্ধান ভিত্তিক বকেয়া শিক্ষার্থীদের তালিকা API (Due Voucher Tab)
-   * Endpoint: GET /api/finance/dues?class=<optional>&search=<optional>&date=YYYY-MM-DD&onlyWithDue=true
+   * ৬.৩. কোর্স, ব্যাচ ও অনুসন্ধান ভিত্তিক বকেয়া শিক্ষার্থীদের তালিকা API (Due Voucher Tab)
+   * Endpoint: GET /api/finance/dues?course=<optional>&batch=<optional>&search=<optional>&date=YYYY-MM-DD&onlyWithDue=true
    */
   router.get("/api/finance/dues", async (req, res) => {
     try {
-      const classFilter = String(req.query.class || "").trim();
+      const courseFilter = String(
+        req.query.course || req.query.department || req.query.class || "",
+      ).trim();
+      const yearLevelFilter = String(req.query.yearLevel || "").trim();
+      const sessionFilter = String(
+        req.query.sessionYear || req.query.academicYear || "",
+      ).trim();
+      const batchFilter = String(req.query.batch || req.query.shift || "").trim();
       const rawSearch = String(req.query.search || "").trim();
       const referenceDate = String(req.query.date || "").trim() || getTodayDhakaDateStr();
       const onlyWithDue = req.query.onlyWithDue !== "false";
 
       const andClauses = [{ activity: { $nin: ["permanent_inactive", "temporary_inactive"] } }];
 
-      if (classFilter && classFilter !== "all") {
+      if (sessionFilter && sessionFilter !== "all") {
+        const escSess = sessionFilter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         andClauses.push({
           $or: [
-            { "divisionAcademy.active": true, "divisionAcademy.class": classFilter },
-            { "divisionPreHifz.active": true, "divisionPreHifz.class": classFilter },
-            { "divisionHifz.active": true, "divisionHifz.class": classFilter },
-            { "officeUse.recommendedClass": classFilter },
+            { sessionYear: { $regex: new RegExp(`^${escSess}`) } },
+            { academicYear: { $regex: new RegExp(`^${escSess}`) } },
+          ],
+        });
+      }
+
+      if (yearLevelFilter && yearLevelFilter !== "all") {
+        if (yearLevelFilter === "১ম বর্ষ") {
+          andClauses.push({
+            $or: [
+              { yearLevel: yearLevelFilter },
+              { yearLevel: { $exists: false } },
+              { yearLevel: null },
+              { yearLevel: "" },
+            ],
+          });
+        } else {
+          andClauses.push({ yearLevel: yearLevelFilter });
+        }
+      }
+
+      if (courseFilter && courseFilter !== "all") {
+        const escCourse = courseFilter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const courseRegex = new RegExp(escCourse, "i");
+        andClauses.push({
+          $or: [
+            { interestedDepartments: courseFilter },
+            { interestedDepartments: courseRegex },
+            { department: courseRegex },
+            { "divisionAcademy.active": true, "divisionAcademy.class": courseFilter },
+            { "divisionPreHifz.active": true, "divisionPreHifz.class": courseFilter },
+            { "divisionHifz.active": true, "divisionHifz.class": courseFilter },
+            { "officeUse.recommendedClass": courseFilter },
+          ],
+        });
+      }
+
+      if (batchFilter && batchFilter !== "all") {
+        const escBatch = batchFilter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const batchRegex = new RegExp(escBatch, "i");
+        andClauses.push({
+          $or: [
+            { "selectedBatches.afterSchoolMaktab": batchFilter },
+            { "selectedBatches.afterSchoolHifz": batchFilter },
+            { "selectedBatches.farzeAin": batchFilter },
+            { "selectedBatches.masturat": batchFilter },
+            { "selectedBatches.afterSchoolMaktab": batchRegex },
+            { "selectedBatches.afterSchoolHifz": batchRegex },
+            { "selectedBatches.farzeAin": batchRegex },
+            { "selectedBatches.masturat": batchRegex },
+            { batch: batchRegex },
+            { shift: batchRegex },
           ],
         });
       }
@@ -2740,13 +2799,18 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
         const escapedEn = enQ.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const orClauses = [
           { studentId: { $regex: escapedRaw, $options: "i" } },
+          { admissionNo: { $regex: escapedRaw, $options: "i" } },
+          { formNo: { $regex: escapedRaw, $options: "i" } },
           { studentNameBangla: { $regex: escapedRaw, $options: "i" } },
           { studentNameEnglish: { $regex: escapedRaw, $options: "i" } },
+          { fatherMobile: { $regex: escapedRaw, $options: "i" } },
+          { guardianMobile: { $regex: escapedRaw, $options: "i" } },
           { roll: { $regex: escapedRaw, $options: "i" } },
         ];
         if (escapedEn !== escapedRaw) {
           orClauses.push(
             { studentId: { $regex: escapedEn, $options: "i" } },
+            { admissionNo: { $regex: escapedEn, $options: "i" } },
             { roll: { $regex: escapedEn, $options: "i" } },
           );
         }

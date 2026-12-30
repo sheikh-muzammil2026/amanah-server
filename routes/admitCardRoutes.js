@@ -185,6 +185,7 @@ function admitCardRoutes(collections, helpers) {
           studentId: student.studentId,
           admissionNo: profile.admissionNo || student.studentId,
           department: profile.department || divisionName,
+          yearLevel: profile.yearLevel || "১ম বর্ষ",
           batch: profile.batch || "—",
           studentStatus: profile.studentStatus || "নতুন",
           roll: student.roll || seatPlan?.roll || profile.admissionNo || "N/A",
