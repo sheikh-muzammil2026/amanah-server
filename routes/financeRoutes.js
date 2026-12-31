@@ -29,6 +29,7 @@ const {
 const {
   extractStudentProfile: sharedExtractStudentProfile,
   resolveFeeRatesForStudent: sharedResolveFeeRatesForStudent,
+  buildStudentLedger: sharedBuildStudentLedger,
 } = require("../utils/studentFinanceLedger");
 
 function financeRoutes(collections, authHelpers = {}, database = null) {
@@ -43,6 +44,10 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
   const salaryDeductionGuard = requireRolesOrPermissions(resolveAuthUser, {
     roles: [],
     permissions: ["finance_salary_deduction"],
+  });
+  const financeAccessGuard = requireRolesOrPermissions(resolveAuthUser, {
+    roles: ["accountant"],
+    permissions: ["manage_finance", "accountant", "accounts", "finance"],
   });
   const hasPendingVouchersAccess = (user) => {
     if (!user) return false;
@@ -3231,6 +3236,953 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
         .json({ success: false, message: "সার্ভারে সমস্যা হয়েছে।" });
     }
   });
+
+  /**
+   * ৬.৫. শিক্ষার্থী অর্থনৈতিক প্রোফাইল ও রিপোর্ট — সার্চ ও ফিল্টার তালিকা API (Read-Only)
+   * Endpoint: GET /api/finance/student-profiles
+   */
+  router.get(
+    "/api/finance/student-profiles",
+    financeAccessGuard,
+    async (req, res) => {
+      try {
+        const courseFilter = String(
+          req.query.course || req.query.department || req.query.class || "",
+        ).trim();
+        const yearLevelFilter = String(req.query.yearLevel || "").trim();
+        const sessionFilter = String(
+          req.query.sessionYear || req.query.academicYear || "",
+        ).trim();
+        const batchFilter = String(
+          req.query.batch || req.query.shift || "",
+        ).trim();
+        const rawSearch = String(
+          req.query.search || req.query.q || "",
+        ).trim();
+        const paymentStatusFilter = String(
+          req.query.paymentStatus || "all",
+        )
+          .trim()
+          .toLowerCase();
+        const activityFilter = String(req.query.activity || "active")
+          .trim()
+          .toLowerCase();
+        const referenceDate =
+          String(req.query.date || "").trim() || getTodayDhakaDateStr();
+        const limitNum = Math.min(
+          300,
+          Math.max(1, parseInt(req.query.limit, 10) || 150),
+        );
+
+        const andClauses = [];
+        if (activityFilter === "active") {
+          andClauses.push({
+            activity: { $nin: ["permanent_inactive", "temporary_inactive"] },
+          });
+        } else if (activityFilter === "inactive") {
+          andClauses.push({
+            activity: { $in: ["permanent_inactive", "temporary_inactive"] },
+          });
+        }
+
+        if (sessionFilter && sessionFilter !== "all") {
+          const enSess = bnToEnDigits(sessionFilter);
+          const bnSess = enToBnDigits(enSess);
+          const escEn = enSess.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const escBn = bnSess.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const sessOr = [
+            { sessionYear: { $regex: new RegExp(`^${escEn}`) } },
+            { academicYear: { $regex: new RegExp(`^${escEn}`) } },
+          ];
+          if (escBn !== escEn) {
+            sessOr.push(
+              { sessionYear: { $regex: new RegExp(`^${escBn}`) } },
+              { academicYear: { $regex: new RegExp(`^${escBn}`) } },
+            );
+          }
+          andClauses.push({ $or: sessOr });
+        }
+
+        if (yearLevelFilter && yearLevelFilter !== "all") {
+          if (yearLevelFilter === "১ম বর্ষ") {
+            andClauses.push({
+              $or: [
+                { yearLevel: yearLevelFilter },
+                { yearLevel: { $exists: false } },
+                { yearLevel: null },
+                { yearLevel: "" },
+              ],
+            });
+          } else {
+            andClauses.push({ yearLevel: yearLevelFilter });
+          }
+        }
+
+        if (courseFilter && courseFilter !== "all") {
+          const escCourse = courseFilter.replace(
+            /[.*+?^${}()|[\]\\]/g,
+            "\\$&",
+          );
+          const courseRegex = new RegExp(escCourse, "i");
+          andClauses.push({
+            $or: [
+              { interestedDepartments: courseFilter },
+              { interestedDepartments: courseRegex },
+              { department: courseRegex },
+              {
+                "divisionAcademy.active": true,
+                "divisionAcademy.class": courseFilter,
+              },
+              {
+                "divisionPreHifz.active": true,
+                "divisionPreHifz.class": courseFilter,
+              },
+              {
+                "divisionHifz.active": true,
+                "divisionHifz.class": courseFilter,
+              },
+              { "officeUse.recommendedClass": courseFilter },
+            ],
+          });
+        }
+
+        if (batchFilter && batchFilter !== "all") {
+          const escBatch = batchFilter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const batchRegex = new RegExp(escBatch, "i");
+          andClauses.push({
+            $or: [
+              { "selectedBatches.afterSchoolMaktab": batchFilter },
+              { "selectedBatches.afterSchoolHifz": batchFilter },
+              { "selectedBatches.farzeAin": batchFilter },
+              { "selectedBatches.masturat": batchFilter },
+              { "selectedBatches.afterSchoolMaktab": batchRegex },
+              { "selectedBatches.afterSchoolHifz": batchRegex },
+              { "selectedBatches.farzeAin": batchRegex },
+              { "selectedBatches.masturat": batchRegex },
+              { batch: batchRegex },
+              { shift: batchRegex },
+            ],
+          });
+        }
+
+        if (rawSearch) {
+          const enQ = bnToEnDigits(rawSearch);
+          const escapedRaw = rawSearch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const escapedEn = enQ.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const orClauses = [
+            { studentId: { $regex: escapedRaw, $options: "i" } },
+            { admissionNo: { $regex: escapedRaw, $options: "i" } },
+            { formNo: { $regex: escapedRaw, $options: "i" } },
+            { studentNameBangla: { $regex: escapedRaw, $options: "i" } },
+            { studentNameEnglish: { $regex: escapedRaw, $options: "i" } },
+            { fatherMobile: { $regex: escapedRaw, $options: "i" } },
+            { guardianMobile: { $regex: escapedRaw, $options: "i" } },
+            { motherMobile: { $regex: escapedRaw, $options: "i" } },
+            { roll: { $regex: escapedRaw, $options: "i" } },
+            { "officeUse.rollNumber": { $regex: escapedRaw, $options: "i" } },
+          ];
+          if (escapedEn !== escapedRaw) {
+            orClauses.push(
+              { studentId: { $regex: escapedEn, $options: "i" } },
+              { admissionNo: { $regex: escapedEn, $options: "i" } },
+              { roll: { $regex: escapedEn, $options: "i" } },
+              { "officeUse.rollNumber": { $regex: escapedEn, $options: "i" } },
+              { fatherMobile: { $regex: escapedEn, $options: "i" } },
+              { guardianMobile: { $regex: escapedEn, $options: "i" } },
+            );
+          }
+          andClauses.push({ $or: orClauses });
+        }
+
+        const mongoQuery = andClauses.length > 0 ? { $and: andClauses } : {};
+
+        const [students, dbCategories] = await Promise.all([
+          studentsCollection
+            .find(mongoQuery)
+            .sort({ studentId: 1 })
+            .limit(limitNum)
+            .toArray(),
+          financeCategoriesCollection.find({}).toArray(),
+        ]);
+
+        const studentIds = students
+          .map((s) => String(s.studentId || "").trim())
+          .filter(Boolean);
+
+        const [allStudentIncomes, allStudentDueVouchers] = await Promise.all([
+          studentIds.length > 0
+            ? financeIncomesCollection
+                .find({
+                  $or: [
+                    { studentId: { $in: studentIds } },
+                    { payerType: "student" },
+                    { payerType: "parent" },
+                  ],
+                  status: { $ne: "rejected" },
+                })
+                .toArray()
+            : Promise.resolve([]),
+          studentIds.length > 0 && financeDueVouchersCollection
+            ? financeDueVouchersCollection
+                .find({
+                  studentId: { $in: studentIds },
+                  status: { $in: ["unpaid", "collected"] },
+                })
+                .sort({ createdAt: -1 })
+                .toArray()
+            : Promise.resolve([]),
+        ]);
+
+        const incomesByStudentId = new Map();
+        for (const tx of allStudentIncomes) {
+          let sid = String(tx.studentId || "").trim();
+          if (!sid && tx.payerName && tx.payerName.includes(" / ")) {
+            sid = String(tx.payerName.split(" / ").pop() || "").trim();
+          }
+          if (!sid) continue;
+          const normSid = bnToEnDigits(sid).replace(/^0+/, "") || sid;
+          if (!incomesByStudentId.has(sid)) incomesByStudentId.set(sid, []);
+          incomesByStudentId.get(sid).push(tx);
+          if (normSid !== sid) {
+            if (!incomesByStudentId.has(normSid))
+              incomesByStudentId.set(normSid, []);
+            incomesByStudentId.get(normSid).push(tx);
+          }
+        }
+
+        const dueVouchersByStudentId = new Map();
+        for (const dv of allStudentDueVouchers) {
+          const sid = String(dv.studentId || "").trim();
+          if (!sid) continue;
+          if (!dueVouchersByStudentId.has(sid))
+            dueVouchersByStudentId.set(sid, []);
+          dueVouchersByStudentId.get(sid).push(dv);
+        }
+
+        const allProfiles = students.map((s) => {
+          const sid = String(s.studentId || "").trim();
+          const normSid = bnToEnDigits(sid).replace(/^0+/, "") || sid;
+          const rawIncomes =
+            incomesByStudentId.get(sid) ||
+            incomesByStudentId.get(normSid) ||
+            [];
+          const seenTx = new Set();
+          const uniqueIncomes = [];
+          for (const tx of rawIncomes) {
+            const key = String(tx._id || tx.receiptNo || "");
+            if (key && seenTx.has(key)) continue;
+            if (key) seenTx.add(key);
+            uniqueIncomes.push(tx);
+          }
+          const studentDueVouchers = dueVouchersByStudentId.get(sid) || [];
+          const ledger = sharedBuildStudentLedger(
+            s,
+            uniqueIncomes,
+            dbCategories,
+            referenceDate,
+            studentDueVouchers,
+          );
+          const hasDue = ledger.summary.netPayable > 0;
+          const paymentStatus = !hasDue
+            ? "paid"
+            : ledger.summary.totalPaid > 0
+              ? "partial"
+              : "unpaid";
+
+          return {
+            student: {
+              ...ledger.student,
+              feeCategory: s.feeCategory || "",
+              motherMobile: s.motherMobile || "",
+              activity: s.activity || "active",
+            },
+            summary: {
+              totalExpected: ledger.summary.totalExpected,
+              totalPaid: ledger.summary.totalPaid,
+              currentDue: ledger.summary.currentDue,
+              netPayable: ledger.summary.netPayable,
+              dueMonthsCount: ledger.summary.dueMonthsCount,
+              lateFee: ledger.summary.lateFee,
+              discountAmount: ledger.summary.discountAmount,
+              hasDue,
+              paymentStatus,
+              voucherCount: ledger.paidVouchers.length,
+            },
+          };
+        });
+
+        const counts = {
+          all: allProfiles.length,
+          paid: allProfiles.filter((p) => p.summary.paymentStatus === "paid")
+            .length,
+          due: allProfiles.filter((p) => p.summary.hasDue).length,
+          partial: allProfiles.filter(
+            (p) => p.summary.paymentStatus === "partial",
+          ).length,
+          unpaid: allProfiles.filter(
+            (p) => p.summary.paymentStatus === "unpaid",
+          ).length,
+        };
+
+        const filteredProfiles = allProfiles.filter((p) => {
+          if (paymentStatusFilter === "paid")
+            return p.summary.paymentStatus === "paid";
+          if (paymentStatusFilter === "due") return p.summary.hasDue;
+          if (paymentStatusFilter === "partial")
+            return p.summary.paymentStatus === "partial";
+          if (paymentStatusFilter === "unpaid")
+            return p.summary.paymentStatus === "unpaid";
+          return true;
+        });
+
+        res.json({
+          success: true,
+          referenceDate,
+          total: filteredProfiles.length,
+          counts,
+          data: filteredProfiles,
+        });
+      } catch (error) {
+        console.error("Student finance profiles list error:", error);
+        res.status(500).json({
+          success: false,
+          message: "শিক্ষার্থীদের অর্থনৈতিক তালিকা লোড করতে সমস্যা হয়েছে।",
+        });
+      }
+    },
+  );
+
+  /**
+   * ৬.৬. নির্দিষ্ট শিক্ষার্থীর সম্পূর্ণ একীভূত অর্থনৈতিক প্রোফাইল, সাপ্তাহিক/মাসিক/বার্ষিক রিপোর্ট ও ভাউচার API (Read-Only)
+   * Endpoint: GET /api/finance/student-profiles/:studentId
+   */
+  router.get(
+    "/api/finance/student-profiles/:studentId",
+    financeAccessGuard,
+    async (req, res) => {
+      try {
+        const rawParam = String(req.params.studentId || "").trim();
+        const cleanId = bnToEnDigits(rawParam);
+        const strippedId = cleanId.replace(/^0+/, "");
+        const referenceDate =
+          typeof req.query.date === "string" &&
+          /^\d{4}-\d{2}-\d{2}$/.test(req.query.date.trim())
+            ? req.query.date.trim()
+            : getTodayDhakaDateStr();
+
+        const studentQueryOr = [
+          { studentId: cleanId },
+          { studentId: rawParam },
+          { admissionNo: cleanId },
+          { admissionNo: rawParam },
+        ];
+        if (strippedId && /^\d+$/.test(strippedId)) {
+          studentQueryOr.push({
+            studentId: { $regex: new RegExp(`^0*${strippedId}$`) },
+          });
+        }
+        if (ObjectId.isValid(rawParam)) {
+          studentQueryOr.push({ _id: new ObjectId(rawParam) });
+        }
+
+        const student = await studentsCollection.findOne({
+          $or: studentQueryOr,
+        });
+        if (!student) {
+          return res.status(404).json({
+            success: false,
+            message: "শিক্ষার্থী পাওয়া যায়নি।",
+          });
+        }
+
+        const studentIdStr = String(student.studentId || cleanId).trim();
+        const normStripped = bnToEnDigits(studentIdStr).replace(/^0+/, "");
+        const escapedId = studentIdStr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+        const incomeMatchOr = [
+          { studentId: studentIdStr },
+          { admissionNo: studentIdStr },
+          { payerName: { $regex: `/\\s*${escapedId}$`, $options: "i" } },
+        ];
+        if (normStripped && /^\d+$/.test(normStripped)) {
+          incomeMatchOr.push({
+            studentId: { $regex: new RegExp(`^0*${normStripped}$`) },
+          });
+        }
+
+        const dueVoucherMatchOr = [{ studentId: studentIdStr }];
+        if (normStripped && /^\d+$/.test(normStripped)) {
+          dueVoucherMatchOr.push({
+            studentId: { $regex: new RegExp(`^0*${normStripped}$`) },
+          });
+        }
+
+        const [allIncomes, dbCategories, allDueVouchers] = await Promise.all([
+          financeIncomesCollection
+            .find({ $or: incomeMatchOr })
+            .sort({ date: -1, createdAt: -1 })
+            .toArray(),
+          financeCategoriesCollection.find({}).toArray(),
+          financeDueVouchersCollection
+            ? financeDueVouchersCollection
+                .find({ $or: dueVoucherMatchOr })
+                .sort({ updatedAt: -1, createdAt: -1 })
+                .toArray()
+            : Promise.resolve([]),
+        ]);
+
+        const ledger = sharedBuildStudentLedger(
+          student,
+          allIncomes,
+          dbCategories,
+          referenceDate,
+          allDueVouchers,
+        );
+
+        const validIncomes = allIncomes.filter(
+          (tx) => tx && tx.status !== "rejected",
+        );
+        const pendingIncomes = allIncomes.filter(
+          (tx) => tx && tx.status === "pending",
+        );
+        const rejectedIncomes = allIncomes.filter(
+          (tx) => tx && tx.status === "rejected",
+        );
+
+        // Compute discounts, waivers, late fees paid, and student advance/prepaid credit
+        const paidReceiptDiscounts = round2(
+          validIncomes.reduce(
+            (sum, tx) => sum + Math.max(0, parseFloat(tx.discount) || 0),
+            0,
+          ),
+        );
+        const activeDueDiscount = round2(ledger.summary.discountAmount || 0);
+        const totalDiscountGiven = round2(
+          paidReceiptDiscounts + activeDueDiscount,
+        );
+
+        const totalLateFeePaid = round2(
+          validIncomes.reduce((sum, tx) => {
+            const explicitLate = Math.max(0, parseFloat(tx.lateFee) || 0);
+            if (explicitLate > 0) return sum + explicitLate;
+            const itemsLate = (Array.isArray(tx.items) ? tx.items : [])
+              .filter((it) =>
+                /বিলম্ব|জরিমানা|late/i.test(String(it?.head || "")),
+              )
+              .reduce(
+                (acc, it) => acc + Math.max(0, parseFloat(it?.amount) || 0),
+                0,
+              );
+            return sum + itemsLate;
+          }, 0),
+        );
+
+        // Reconstruct complete monthly ledger (billing months + any future prepaid months)
+        const refMonthStr = referenceDate.slice(0, 7);
+        const { activeYear, months: billingMonths } = generateBillingMonths(
+          ledger.student.sessionYear,
+          ledger.student.createdAt,
+          referenceDate,
+        );
+
+        const validDueVouchersAsc = allDueVouchers
+          .filter(
+            (dv) => dv && (dv.status === "unpaid" || dv.status === "collected"),
+          )
+          .slice()
+          .sort(
+            (a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0),
+          );
+
+        const effectiveMonthExpectedMap = {};
+        for (const dv of validDueVouchersAsc) {
+          if (dv.monthOverrides && typeof dv.monthOverrides === "object") {
+            for (const [ym, ov] of Object.entries(dv.monthOverrides)) {
+              if (!/^\d{4}-\d{2}$/.test(ym) || !ov) continue;
+              const eff = round2(parseFloat(ov.effectiveExpected));
+              if (!Number.isNaN(eff) && eff >= 0) {
+                effectiveMonthExpectedMap[ym] = eff;
+              }
+            }
+          }
+        }
+
+        const isMonthlyHead = (h) =>
+          /টিউশন|বেতন|মাসিক|বোর্ডিং|আবাসিক|ডে-কেয়ার|ডে-কেয়ার|tuition|monthly|boarding/i.test(
+            String(h || ""),
+          );
+
+        const monthlyPaidMap = {};
+        for (const tx of validIncomes) {
+          const txMonth = String(
+            tx.month || (tx.date ? String(tx.date).slice(0, 7) : ""),
+          ).trim();
+          const items = Array.isArray(tx.items) ? tx.items : [];
+          const txMonthlySum = round2(
+            items
+              .filter((it) => isMonthlyHead(sanitizeFeeHead(it?.head || "")))
+              .reduce((acc, it) => acc + (parseFloat(it?.amount) || 0), 0),
+          );
+          if (txMonthlySum <= 0) continue;
+
+          const coveredMonths =
+            Array.isArray(tx.paidMonths) && tx.paidMonths.length > 0
+              ? tx.paidMonths.filter((m) => /^\d{4}-\d{2}$/.test(String(m)))
+              : /^\d{4}-\d{2}$/.test(txMonth)
+                ? [txMonth]
+                : [];
+
+          if (coveredMonths.length === 1) {
+            const mKey = coveredMonths[0];
+            monthlyPaidMap[mKey] = round2(
+              (monthlyPaidMap[mKey] || 0) + txMonthlySum,
+            );
+          } else if (coveredMonths.length > 1) {
+            let remaining = txMonthlySum;
+            for (let i = 0; i < coveredMonths.length; i++) {
+              const mKey = coveredMonths[i];
+              const cap =
+                effectiveMonthExpectedMap[mKey] !== undefined
+                  ? effectiveMonthExpectedMap[mKey]
+                  : ledger.rates.expectedMonthlyTotal;
+              const share =
+                i === coveredMonths.length - 1
+                  ? remaining
+                  : Math.min(remaining, cap);
+              monthlyPaidMap[mKey] = round2(
+                (monthlyPaidMap[mKey] || 0) + share,
+              );
+              remaining = round2(Math.max(0, remaining - share));
+            }
+          }
+        }
+
+        const allTrackedMonths = Array.from(
+          new Set([
+            ...billingMonths,
+            ...Object.keys(monthlyPaidMap).filter((ym) =>
+              ym.startsWith(`${activeYear}-`),
+            ),
+          ]),
+        ).sort();
+
+        let advanceAmount = 0;
+        let feeOverrideWaiver = round2(
+          Math.max(
+            0,
+            (ledger.summary.defaultSessionFeeExpected || 0) -
+              (ledger.summary.sessionFeeExpected || 0),
+          ),
+        );
+
+        const monthlyLedger = allTrackedMonths.map((ym) => {
+          const isFuturePrepaid = ym > refMonthStr;
+          const defaultExpected = ledger.rates.expectedMonthlyTotal;
+          const expected = isFuturePrepaid
+            ? 0
+            : effectiveMonthExpectedMap[ym] !== undefined
+              ? effectiveMonthExpectedMap[ym]
+              : defaultExpected;
+          const paid = round2(monthlyPaidMap[ym] || 0);
+          const due = isFuturePrepaid
+            ? 0
+            : round2(Math.max(0, expected - paid));
+          const monthAdvance = isFuturePrepaid
+            ? paid
+            : round2(Math.max(0, paid - expected));
+          advanceAmount = round2(advanceAmount + monthAdvance);
+
+          if (!isFuturePrepaid && defaultExpected > expected) {
+            feeOverrideWaiver = round2(
+              feeOverrideWaiver + (defaultExpected - expected),
+            );
+          }
+
+          let status = "due";
+          if (isFuturePrepaid && paid > 0) status = "advance";
+          else if (due <= 0) status = "paid";
+          else if (paid > 0) status = "partial";
+
+          return {
+            month: ym,
+            labelBn: formatMonthBn(ym),
+            tuitionFee: ledger.rates.monthlyTuition,
+            boardingFee: ledger.rates.monthlyBoarding,
+            defaultExpectedAmount: defaultExpected,
+            expectedAmount: expected,
+            paidAmount: paid,
+            dueAmount: due,
+            advanceAmount: monthAdvance,
+            isOverridden:
+              !isFuturePrepaid &&
+              effectiveMonthExpectedMap[ym] !== undefined &&
+              expected !== defaultExpected,
+            isFuturePrepaid,
+            status,
+          };
+        });
+
+        // Build complete vouchers array (all income vouchers including pending/rejected)
+        const allPaidVouchers = allIncomes.map((tx) => ({
+          ...tx,
+          _id: tx._id,
+          receiptNo: tx.receiptNo || "N/A",
+          voucherNo: tx.voucherNo || tx.receiptNo || "N/A",
+          payerName:
+            tx.payerName ||
+            ledger.student.name ||
+            ledger.student.fatherName ||
+            "শিক্ষার্থী",
+          payerType: tx.payerType || "student",
+          studentId: tx.studentId || ledger.student.studentId,
+          studentName: tx.studentName || ledger.student.name,
+          className: tx.className || ledger.student.className,
+          date: tx.date || "",
+          month: tx.month || "",
+          monthLabelBn: formatMonthBn(tx.month || ""),
+          paidMonths: Array.isArray(tx.paidMonths) ? tx.paidMonths : [],
+          items: (Array.isArray(tx.items) ? tx.items : []).map((it) => ({
+            head: sanitizeFeeHead(it.head || ""),
+            amount: round2(parseFloat(it.amount) || 0),
+          })),
+          purpose: (Array.isArray(tx.items) ? tx.items : [])
+            .map((it) => sanitizeFeeHead(it.head || ""))
+            .filter(Boolean)
+            .join(", "),
+          totalIncome: round2(parseFloat(tx.totalIncome) || 0),
+          discount: round2(parseFloat(tx.discount) || 0),
+          lateFee: round2(parseFloat(tx.lateFee) || 0),
+          paymentMethod: tx.paymentMethod || "Cash",
+          status: tx.status || "approved",
+        }));
+
+        // Enrich saved due vouchers so any saved due voucher can render directly in DueVoucherHtmlLayout
+        const enrichedDueVouchers = allDueVouchers.map((dv) => ({
+          ...dv,
+          student: ledger.student,
+          grandTotal: dv.netAmount ?? dv.grossAmount ?? dv.subtotal ?? 0,
+          isSavedVoucher: true,
+        }));
+
+        // --- Time-Based Report Aggregations (Weekly, Monthly, Yearly) ---
+        const formatIsoFromUtc = (d) => d.toISOString().slice(0, 10);
+        const shiftIsoDays = (isoStr, deltaDays) => {
+          const dt = new Date(`${isoStr}T00:00:00Z`);
+          dt.setUTCDate(dt.getUTCDate() + deltaDays);
+          return formatIsoFromUtc(dt);
+        };
+
+        const defaultWeekEnd = referenceDate;
+        const defaultWeekStart = shiftIsoDays(defaultWeekEnd, -6);
+        const weekStart =
+          typeof req.query.weekStart === "string" &&
+          /^\d{4}-\d{2}-\d{2}$/.test(req.query.weekStart.trim())
+            ? req.query.weekStart.trim()
+            : defaultWeekStart;
+        const weekEnd =
+          typeof req.query.weekEnd === "string" &&
+          /^\d{4}-\d{2}-\d{2}$/.test(req.query.weekEnd.trim())
+            ? req.query.weekEnd.trim()
+            : defaultWeekEnd;
+
+        const targetMonth =
+          typeof req.query.month === "string" &&
+          /^\d{4}-\d{2}$/.test(req.query.month.trim())
+            ? req.query.month.trim()
+            : refMonthStr;
+
+        const targetYear =
+          typeof req.query.year === "string" &&
+          /^\d{4}$/.test(req.query.year.trim())
+            ? req.query.year.trim()
+            : referenceDate.slice(0, 4);
+
+        const validVoucherList = allPaidVouchers.filter(
+          (v) => v.status !== "rejected",
+        );
+
+        const aggregateVouchers = (list, expectedAmt = 0, dueAmt = 0) => {
+          let totalPaid = 0;
+          let totalDiscount = 0;
+          let totalLateFee = 0;
+          const headMap = {};
+          const methodMap = {};
+
+          for (const tx of list) {
+            totalPaid = round2(totalPaid + (tx.totalIncome || 0));
+            totalDiscount = round2(totalDiscount + (tx.discount || 0));
+            const explicitLate = tx.lateFee || 0;
+            const itemLate = (tx.items || [])
+              .filter((it) =>
+                /বিলম্ব|জরিমানা|late/i.test(String(it.head || "")),
+              )
+              .reduce((s, it) => s + (it.amount || 0), 0);
+            totalLateFee = round2(
+              totalLateFee + (explicitLate > 0 ? explicitLate : itemLate),
+            );
+
+            const method = tx.paymentMethod || "Cash";
+            if (!methodMap[method]) {
+              methodMap[method] = { method, amount: 0, count: 0 };
+            }
+            methodMap[method].amount = round2(
+              methodMap[method].amount + (tx.totalIncome || 0),
+            );
+            methodMap[method].count += 1;
+
+            for (const it of tx.items || []) {
+              const h = sanitizeFeeHead(it.head || "সাধারণ ফি") || "সাধারণ ফি";
+              if (!headMap[h]) {
+                headMap[h] = { head: h, amount: 0, count: 0 };
+              }
+              headMap[h].amount = round2(headMap[h].amount + (it.amount || 0));
+              headMap[h].count += 1;
+            }
+          }
+
+          return {
+            totalExpected: round2(expectedAmt),
+            totalPaid,
+            totalDue: round2(dueAmt),
+            totalDiscount,
+            totalLateFee,
+            voucherCount: list.length,
+            headBreakdown: Object.values(headMap).sort(
+              (a, b) => b.amount - a.amount,
+            ),
+            paymentMethodBreakdown: Object.values(methodMap).sort(
+              (a, b) => b.amount - a.amount,
+            ),
+            transactions: list,
+          };
+        };
+
+        // 1. Weekly Report
+        const weeklyTx = validVoucherList.filter(
+          (v) => v.date && v.date >= weekStart && v.date <= weekEnd,
+        );
+        const weeklyDueVouchers = allDueVouchers.filter(
+          (dv) =>
+            dv.status === "unpaid" &&
+            dv.issueDate &&
+            dv.issueDate >= weekStart &&
+            dv.issueDate <= weekEnd,
+        );
+        const weeklyDueInPeriod = round2(
+          weeklyDueVouchers.reduce(
+            (sum, dv) => sum + (parseFloat(dv.netAmount) || 0),
+            0,
+          ),
+        );
+        const recentWeeks = [];
+        for (let i = 0; i < 8; i++) {
+          const wEnd = shiftIsoDays(referenceDate, -i * 7);
+          const wStart = shiftIsoDays(wEnd, -6);
+          const bucketTx = validVoucherList.filter(
+            (v) => v.date && v.date >= wStart && v.date <= wEnd,
+          );
+          recentWeeks.push({
+            weekStart: wStart,
+            weekEnd: wEnd,
+            paid: round2(
+              bucketTx.reduce((s, t) => s + (t.totalIncome || 0), 0),
+            ),
+            discount: round2(
+              bucketTx.reduce((s, t) => s + (t.discount || 0), 0),
+            ),
+            lateFee: round2(
+              bucketTx.reduce((s, t) => s + (t.lateFee || 0), 0),
+            ),
+            voucherCount: bucketTx.length,
+          });
+        }
+        const weeklyReport = {
+          weekStart,
+          weekEnd,
+          ...aggregateVouchers(
+            weeklyTx,
+            0,
+            weeklyDueInPeriod > 0
+              ? weeklyDueInPeriod
+              : ledger.summary.netPayable,
+          ),
+          periodDueVouchersTotal: weeklyDueInPeriod,
+          recentWeeks,
+        };
+
+        // 2. Monthly Report
+        const monthlyTx = validVoucherList.filter((v) => {
+          const m = v.month || (v.date ? v.date.slice(0, 7) : "");
+          return (
+            m === targetMonth ||
+            (Array.isArray(v.paidMonths) && v.paidMonths.includes(targetMonth))
+          );
+        });
+        const monthLedgerRow = monthlyLedger.find(
+          (row) => row.month === targetMonth,
+        );
+        const monthlyReport = {
+          month: targetMonth,
+          monthLabelBn: formatMonthBn(targetMonth),
+          monthLedgerStatus: monthLedgerRow || null,
+          ...aggregateVouchers(
+            monthlyTx,
+            monthLedgerRow ? monthLedgerRow.expectedAmount : 0,
+            monthLedgerRow ? monthLedgerRow.dueAmount : 0,
+          ),
+        };
+
+        // 3. Yearly Report
+        const yearlyTx = validVoucherList.filter((v) => {
+          const y = (v.date || v.month || "").slice(0, 4);
+          return y === targetYear;
+        });
+        const monthlyBreakdown = [];
+        for (let m = 1; m <= 12; m++) {
+          const ym = `${targetYear}-${String(m).padStart(2, "0")}`;
+          const mRow = monthlyLedger.find((r) => r.month === ym);
+          const mTx = validVoucherList.filter((v) => {
+            const vm = v.month || (v.date ? v.date.slice(0, 7) : "");
+            return vm === ym;
+          });
+          const mPaid = round2(
+            mTx.reduce((s, t) => s + (t.totalIncome || 0), 0),
+          );
+          const mDiscount = round2(
+            mTx.reduce((s, t) => s + (t.discount || 0), 0),
+          );
+          const mLateFee = round2(
+            mTx.reduce((s, t) => s + (t.lateFee || 0), 0),
+          );
+          monthlyBreakdown.push({
+            month: ym,
+            labelBn: formatMonthBn(ym),
+            expected: mRow ? mRow.expectedAmount : 0,
+            paid: mPaid,
+            ledgerMonthlyPaid: mRow ? mRow.paidAmount : 0,
+            due: mRow ? mRow.dueAmount : 0,
+            discount: mDiscount,
+            lateFee: mLateFee,
+            voucherCount: mTx.length,
+            status: mRow
+              ? mRow.status
+              : mPaid > 0
+                ? "paid"
+                : ym <= refMonthStr
+                  ? "not_billed"
+                  : "upcoming",
+          });
+        }
+
+        const yearlyExpected =
+          targetYear === activeYear
+            ? ledger.summary.totalExpected
+            : round2(monthlyBreakdown.reduce((s, r) => s + r.expected, 0));
+        const yearlyDue =
+          targetYear === activeYear
+            ? ledger.summary.netPayable
+            : round2(monthlyBreakdown.reduce((s, r) => s + r.due, 0));
+
+        const availableYearsSet = new Set([
+          referenceDate.slice(0, 4),
+          activeYear,
+          targetYear,
+        ]);
+        for (const tx of validVoucherList) {
+          const y = (tx.date || tx.month || "").slice(0, 4);
+          if (/^\d{4}$/.test(y)) availableYearsSet.add(y);
+        }
+        const availableYears = Array.from(availableYearsSet).sort((a, b) =>
+          b.localeCompare(a),
+        );
+
+        const yearlyComparison = availableYears.map((yr) => {
+          const yTx = validVoucherList.filter(
+            (v) => (v.date || v.month || "").slice(0, 4) === yr,
+          );
+          return {
+            year: yr,
+            paid: round2(yTx.reduce((s, t) => s + (t.totalIncome || 0), 0)),
+            discount: round2(yTx.reduce((s, t) => s + (t.discount || 0), 0)),
+            lateFee: round2(yTx.reduce((s, t) => s + (t.lateFee || 0), 0)),
+            voucherCount: yTx.length,
+          };
+        });
+
+        const yearlyReport = {
+          year: targetYear,
+          availableYears,
+          monthlyBreakdown,
+          yearlyComparison,
+          ...aggregateVouchers(yearlyTx, yearlyExpected, yearlyDue),
+        };
+
+        const paymentStatus = !ledger.summary.hasDue
+          ? "paid"
+          : ledger.summary.totalPaid > 0
+            ? "partial"
+            : "unpaid";
+
+        res.json({
+          success: true,
+          data: {
+            student: {
+              ...ledger.student,
+              feeCategory: student.feeCategory || "",
+              motherName:
+                student.motherNameBangla || student.motherNameEnglish || "",
+              motherMobile: student.motherMobile || "",
+              presentAddress: student.presentAddress || "",
+              activity: student.activity || "active",
+            },
+            referenceDate,
+            activeSessionYear: ledger.activeSessionYear,
+            rates: ledger.rates,
+            summary: {
+              ...ledger.summary,
+              paymentStatus,
+              paidReceiptDiscounts,
+              activeDueDiscount,
+              totalDiscountGiven,
+              feeOverrideWaiver,
+              totalLateFeePaid,
+              currentLateFee: ledger.summary.lateFee,
+              advanceAmount,
+              pendingReceiptsCount: pendingIncomes.length,
+              pendingReceiptsTotal: round2(
+                pendingIncomes.reduce(
+                  (s, t) => s + (parseFloat(t.totalIncome) || 0),
+                  0,
+                ),
+              ),
+              rejectedReceiptsCount: rejectedIncomes.length,
+              totalPaidVouchers: validVoucherList.length,
+              totalDueVouchers: enrichedDueVouchers.length,
+            },
+            monthlyLedger,
+            unpaidMonths: ledger.unpaidMonths,
+            activeDueVoucher: ledger.activeDueVoucher,
+            printableDueVoucher: ledger.printableDueVoucher,
+            reports: {
+              weekly: weeklyReport,
+              monthly: monthlyReport,
+              yearly: yearlyReport,
+            },
+            vouchers: {
+              paidVouchers: allPaidVouchers,
+              dueVouchers: enrichedDueVouchers,
+            },
+          },
+        });
+      } catch (error) {
+        console.error("Student unified finance profile error:", error);
+        res.status(500).json({
+          success: false,
+          message: "শিক্ষার্থীর অর্থনৈতিক প্রোফাইল লোড করতে সমস্যা হয়েছে।",
+        });
+      }
+    },
+  );
 
   /**
    * ৭. সম্পূর্ণ মাসিক হিসাব-নিকাশ রিপোর্ট API (Server-Aggregated Ledger for MonthlyReport.jsx)
