@@ -21,20 +21,20 @@ const institutionConfig = {
   dbName,
 
   name: {
-    bn: "আস-সালাম আইডিয়াল মাদরাসা",
-    en: "As-Salam Ideal Madrasah",
-    ar: "مدرسة السلام النموذجية",
-    short: "AIM",
-    shortBn: "এইম",
-    fullBn: "আস-সালাম আইডিয়াল মাদরাসা (এইম)",
-    fullEn: "As-Salam Ideal Madrasah (AIM)",
+    bn: "আমানাহ অ্যাকাডেমি",
+    en: "Amanah Academy",
+    ar: "أكاديمية أمانة",
+    short: "AA",
+    shortBn: "আমানাহ",
+    fullBn: "আমানাহ অ্যাকাডেমি",
+    fullEn: "Amanah Academy",
   },
 
   address: {
-    bn: "কালীবাড়ি রোড [মন্দির সংলগ্ন], ঈশ্বরগঞ্জ, ময়মনসিংহ",
-    en: "Kalibari Road [Adjacent to Mandir], Ishwarganj, Mymensingh, Bangladesh.",
+    bn: "কালীবাড়ি রোড [মন্দির সংলগ্ন] ঈশ্বরগঞ্জ, ময়মনসিংহ",
+    en: "Kalibari Road (Adjacent to Mandir), Ishwarganj, Mymensingh",
     shortBn: "ঈশ্বরগঞ্জ, ময়মনসিংহ",
-    campusAddressBn: "কালীবাড়ি রোড [মন্দির সংলগ্ন], ঈশ্বরগঞ্জ, ময়মনসিংহ",
+    campusAddressBn: "কালীবাড়ি রোড [মন্দির সংলগ্ন] ঈশ্বরগঞ্জ, ময়মনসিংহ",
   },
 
   contacts: {
@@ -126,7 +126,7 @@ const institutionConfig = {
     radiusMeters: 200,
     maxAllowedAccuracyMeters: 500,
     accuracyToleranceMeters: 50,
-    nameBn: "আস-সালাম আইডিয়াল মাদরাসা (AIM) ক্যাম্পাস",
+    nameBn: "আমানাহ অ্যাকাডেমি ক্যাম্পাস",
     timezone: "Asia/Dhaka",
   },
 
