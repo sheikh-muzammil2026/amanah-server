@@ -1246,7 +1246,7 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
         balance,
         description: description || "",
         reimbursement: reimbursement || null,
-        status: "pending",
+        status: "approved",
         createdAt: new Date(),
       };
 
@@ -2571,6 +2571,41 @@ function financeRoutes(collections, authHelpers = {}, database = null) {
         return res
           .status(400)
           .json({ success: false, message: "অকার্যকর আইডি।" });
+      }
+
+      const category = await financeCategoriesCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      if (!category) {
+        return res
+          .status(404)
+          .json({ success: false, message: "খাতটি পাওয়া যায়নি।" });
+      }
+
+      const cleanName = sanitizeFeeHead(category.name);
+      const nameCandidates = Array.from(
+        new Set([category.name, cleanName].filter(Boolean)),
+      );
+
+      if (nameCandidates.length > 0) {
+        const [usedInIncome, usedInExpense] = await Promise.all([
+          financeIncomesCollection.findOne(
+            { "items.head": { $in: nameCandidates } },
+            { projection: { _id: 1 } },
+          ),
+          financeExpensesCollection.findOne(
+            { "items.head": { $in: nameCandidates } },
+            { projection: { _id: 1 } },
+          ),
+        ]);
+
+        if (usedInIncome || usedInExpense) {
+          return res.status(409).json({
+            success: false,
+            message:
+              "এই খাতে ইতিমধ্যে ভাউচার/লেনদেন থাকায় এটি ডিলিট করা যাবে না।",
+          });
+        }
       }
 
       const result = await financeCategoriesCollection.deleteOne({
